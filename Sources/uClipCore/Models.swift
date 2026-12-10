@@ -197,6 +197,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var leftPaneRatio: Double
     public var showPreviewPane: Bool
     public var ocrPaneHeight: Double
+    public var hideMenuBarIcon: Bool
 
     public static let defaultIgnoredBundleIds: [String] = [
         "com.1password.1password",
@@ -219,7 +220,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         windowHeight: 520,
         leftPaneRatio: 0.43,
         showPreviewPane: true,
-        ocrPaneHeight: 110
+        ocrPaneHeight: 110,
+        hideMenuBarIcon: false
     )
 
     public init(
@@ -234,7 +236,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         windowHeight: Double = 520,
         leftPaneRatio: Double = 0.43,
         showPreviewPane: Bool = true,
-        ocrPaneHeight: Double = 110
+        ocrPaneHeight: Double = 110,
+        hideMenuBarIcon: Bool = false
     ) {
         self.hotKeyCode = hotKeyCode
         self.hotKeyModifiers = hotKeyModifiers
@@ -248,6 +251,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.leftPaneRatio = leftPaneRatio
         self.showPreviewPane = showPreviewPane
         self.ocrPaneHeight = ocrPaneHeight
+        self.hideMenuBarIcon = hideMenuBarIcon
     }
 
     public init(from decoder: Decoder) throws {
@@ -265,6 +269,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.leftPaneRatio = try c.decodeIfPresent(Double.self, forKey: .leftPaneRatio) ?? d.leftPaneRatio
         self.showPreviewPane = try c.decodeIfPresent(Bool.self, forKey: .showPreviewPane) ?? d.showPreviewPane
         self.ocrPaneHeight = try c.decodeIfPresent(Double.self, forKey: .ocrPaneHeight) ?? d.ocrPaneHeight
+        self.hideMenuBarIcon = try c.decodeIfPresent(Bool.self, forKey: .hideMenuBarIcon) ?? d.hideMenuBarIcon
     }
 }
 

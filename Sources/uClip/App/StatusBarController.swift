@@ -39,6 +39,10 @@ final class StatusBarController: NSObject {
         }
     }
 
+    func setVisible(_ visible: Bool) {
+        statusItem.isVisible = visible
+    }
+
     func updateIcon(paused: Bool) {
         guard let button = statusItem.button else { return }
         let symbol = paused ? "pause.circle" : "doc.on.clipboard"

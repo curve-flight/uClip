@@ -50,6 +50,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appState.onPreviewPaneToggled = { [weak self] showPreview in
             self?.adjustPanelWidthForPreviewToggle(showPreview: showPreview)
         }
+        appState.onMenuBarVisibilityChanged = { [weak self] visible in
+            self?.statusBar.setVisible(visible)
+        }
+        statusBar.setVisible(!appState.settings.hideMenuBarIcon)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -173,7 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.registerGlobalHotKey()
         }
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 500, height: 390),
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 430),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -266,6 +270,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return nil
             case kVK_ANSI_Comma:
                 openSettingsWindow()
+                return nil
+            case kVK_ANSI_Q:
+                NSApp.terminate(nil)
                 return nil
             default:
                 break

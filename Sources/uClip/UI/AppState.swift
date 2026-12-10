@@ -48,6 +48,7 @@ final class AppState {
     var onRequestResignKey: (() -> Void)?
     var onRequestOpenSettings: (() -> Void)?
     var onPreviewPaneToggled: ((Bool) -> Void)?
+    var onMenuBarVisibilityChanged: ((Bool) -> Void)?
     var previousFrontmostApp: NSRunningApplication?
 
     // Caches
@@ -607,12 +608,16 @@ final class AppState {
 
     func updateSettings(_ transform: (inout AppSettings) -> Void, reregisterHotKey: @escaping () -> Void = {}) {
         let oldHotKey = (settings.hotKeyCode, settings.hotKeyModifiers)
+        let oldHideMenuBar = settings.hideMenuBarIcon
         transform(&settings)
         settingsStore.save(settings)
         monitor.updateIgnoredBundleIds(settings.ignoredBundleIds)
 
         if oldHotKey.0 != settings.hotKeyCode || oldHotKey.1 != settings.hotKeyModifiers {
             reregisterHotKey()
+        }
+        if oldHideMenuBar != settings.hideMenuBarIcon {
+            onMenuBarVisibilityChanged?(!settings.hideMenuBarIcon)
         }
 
         if let pruned = try? store.pruneIfNeeded(

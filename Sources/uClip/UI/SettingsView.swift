@@ -30,7 +30,7 @@ struct SettingsView: View {
                 }
         }
         .padding(18)
-        .frame(width: 500, height: 390)
+        .frame(width: 500, height: 430)
         .onAppear {
             launchAtLogin = LaunchAtLoginManager.isEnabled
             appState.refreshAccessibilityStatus()
@@ -88,6 +88,24 @@ struct SettingsView: View {
                         appState.updateSettings { $0.enableOCR = val }
                     }
                 ))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Toggle("隐藏顶部菜单栏图标", isOn: Binding(
+                        get: { appState.settings.hideMenuBarIcon },
+                        set: { val in
+                            appState.updateSettings { $0.hideMenuBarIcon = val }
+                        }
+                    ))
+                    if appState.settings.hideMenuBarIcon {
+                        let hk = HotKeyManager.displayString(
+                            keyCode: appState.settings.hotKeyCode,
+                            modifiers: appState.settings.hotKeyModifiers
+                        )
+                        Text("隐藏后可通过 \(hk) 呼出面板，按 ⌘, 打开设置或 ⌘Q 退出")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
 
             Section("系统权限") {
@@ -109,6 +127,16 @@ struct SettingsView: View {
                     }
                     Button("刷新") {
                         appState.refreshAccessibilityStatus()
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            Section {
+                HStack {
+                    Spacer()
+                    Button("退出 uClip", role: .destructive) {
+                        NSApp.terminate(nil)
                     }
                     .controlSize(.small)
                 }
