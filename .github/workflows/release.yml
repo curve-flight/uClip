@@ -1,0 +1,70 @@
+name: Build & Release macOS DMG
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run core self-tests
+        run: swift run -c release uClipSelfTest
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "release_name=uClip ${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "release_name=uClip Latest (Rolling Build)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Universal macOS .app & .dmg
+        run: |
+          chmod +x Scripts/build_app.sh Scripts/build_dmg.sh Scripts/pack_icon.swift
+          ./Scripts/build_dmg.sh --universal --version "${{ steps.meta.outputs.tag }}"
+
+      - name: Upload DMG workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: uClip-${{ steps.meta.outputs.tag }}-macos-dmg
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.release_name }}
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: true
+          make_latest: ${{ steps.meta.outputs.prerelease == 'false' }}
+          files: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+          body: |
+            ### 安装说明（macOS 15+，支持 Apple Silicon & Intel 通用版）
+            1. 下载下方的 `.dmg` 文件并双击打开，将 **uClip.app** 拖入 **Applications（应用程序）** 文件夹。
+            2. 因为开源版本使用本地自签名（未经 Apple 公证），首次打开若系统提示「已损坏」或「无法验证开发者」，在终端执行以下命令即可正常打开：
+               ```bash
+               xattr -cr /Applications/uClip.app
+               ```
+            3. 首次自动粘贴时，请在 `系统设置 → 隐私与安全性 → 辅助功能` 中勾选 `uClip`。
