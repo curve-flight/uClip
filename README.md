@@ -117,6 +117,12 @@ swift run -c release uClipSelfTest
 
 ---
 
+## 社区与致谢
+
+感谢 [LINUX DO](https://linux.do) 社区的交流与分享，欢迎在社区内一起讨论与反馈使用体验。
+
+---
+
 ## License
 
 基于 [MIT License](LICENSE) 开源。
