@@ -1,61 +1,122 @@
-# uClip
+<div align="center">
+  <img src="docs/images/icon.png" width="96" height="96" alt="uClip Icon" />
+  <h1>uClip</h1>
+  <p><strong>轻量、极速、原生体验的 macOS 剪贴板管理工具</strong></p>
 
-轻量、极速、纯原生 macOS 剪贴板管理工具（Swift + SwiftUI + AppKit，零外部依赖，无需 Xcode）。
+  <p>
+    <a href="https://github.com/curve-flight/uClip/releases/latest">
+      <img src="https://img.shields.io/github/v/release/curve-flight/uClip?style=flat-square&color=007AFF&label=Release" alt="Release" />
+    </a>
+    <img src="https://img.shields.io/badge/macOS-15%2B-1D1D1F?style=flat-square&logo=apple&logoColor=white" alt="macOS 15+" />
+    <img src="https://img.shields.io/badge/Swift-6-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
+    <a href="LICENSE">
+      <img src="https://img.shields.io/badge/License-MIT-34C759?style=flat-square" alt="MIT License" />
+    </a>
+  </p>
+
+  <p>
+    <a href="#界面预览">界面预览</a> ·
+    <a href="#核心特性">核心特性</a> ·
+    <a href="#快捷键">快捷键</a> ·
+    <a href="#下载安装">下载安装</a> ·
+    <a href="#从源码构建">从源码构建</a>
+  </p>
+</div>
+
+---
 
 ## 界面预览
 
-### 简洁单栏列表模式
-![uClip 简洁单栏列表模式](docs/images/screenshot-compact2.png)
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/screenshot-compact2.png" alt="简洁单栏列表模式" />
+      <br />
+      <sub><strong>单栏列表模式</strong> — 聚焦搜索与极速键盘直贴</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/screenshot-preview-ocr2.png" alt="双栏实时预览与图片离线 OCR" />
+      <br />
+      <sub><strong>双栏预览与实况文本</strong> — 高清预览、离线 OCR 与原地编辑</sub>
+    </td>
+  </tr>
+</table>
 
-### 双栏实时预览与图片离线 OCR
-![uClip 双栏实时预览与图片离线 OCR](docs/images/screenshot-preview-ocr2.png)
+---
 
 ## 核心特性
 
-- **极简原生质感**：纯 Swift + SQLite3 (FTS5) + AppKit/SwiftUI，Apple Spotlight 风格双栏毛玻璃界面，支持自由缩放窗口、拖拽调整左右分栏与 OCR 区域高度、一键开关右侧预览（`⌘\`），通用安装包仅 **~1.8 MB**
-- **经典高效交互**：
-  - 全局快捷键呼出（默认 `⌥ + V`，偏好设置中可自定义），跟随鼠标所在屏幕弹出，支持全屏应用上方浮现
-  - 顶部满宽分类筛选：`全部` / `文本` / `图片` / `文件` / `收藏`（`Tab` 快速切换）
-  - 键盘流操作：`↑/↓`（或 `⌘J/K`）选择、`Enter` 自动粘贴到原光标处、`Shift + Enter` 纯文本粘贴、`⌘1~9` 快贴、`⌘E` 原地编辑并粘贴、`⌘P` 收藏、`⌘⌫` 删除、`Esc` 退出/关闭
-- **多选合并复制 / 粘贴**：
-  - 支持 `⌘ + 点击`、`⇧ + 点击`、`⇧ + ↑/↓` 或点击工具栏多选按钮按顺序勾选多条记录
-  - 实时预览合并结果，支持切换拼接分隔符（换行 / 空行 / 空格 / 逗号 / 直接拼接）；多选文件时支持一次性合并粘贴多个文件
-- **智能识别与离线 OCR**：
-  - 自动识别色值（HEX / RGB / RGBA）展示色卡并支持一键复制、自动识别链接一键打开
-  - 内置苹果原生 `Vision` 框架，后台离线识别截图中的中英文文字，搜索框可直接搜到图片里的文字
-- **隐私与持久化**：
-  - 自动跳过密码管理器隐蔽标记，支持自定义忽略应用黑名单
-  - 本地 SQLite 存储于 `~/Library/Application Support/uClip/`，收藏与置顶项永不被自动清理
+- **极致轻量与低内存架构**
+  基于 Swift、SwiftUI、AppKit 与原生 SQLite3 (FTS5) 构建，无第三方运行时依赖；支持富文本懒加载、空闲自动回收界面与缓存资源，并通过独立短生命周期子进程执行 Vision OCR，保持极低常驻内存。
+- **原生 macOS 视觉与流畅交互**
+  遵循 Apple 设计规范的悬浮毛玻璃面板，跟随当前显示器弹出并兼容全屏空间；支持自由缩放窗口、120fps 原生拖拽调整左右分栏及 OCR 区域高度、一键显隐右侧预览与顶部菜单栏图标。
+- **多选按序合并**
+  支持 `⌘ + 点击`、`⇧ + 点击` 或 `⇧ + ↑/↓` 按勾选顺序多选记录，实时预览合并结果并灵活切换分隔符（换行 / 空行 / 空格 / 逗号 / 直接拼接）；多选文件时支持一次性批量粘贴。
+- **离线实况文本 (OCR) 与智能识别**
+  自动在后台识别截图中的中英文文字并建入全文索引，搜索框可直接检索图片中的文本；自动识别 HEX / RGB 色值展示色卡、识别链接支持一键打开。
+- **本地优先与隐私保护**
+  全部数据仅存储于本地 `~/Library/Application Support/uClip/`，无云端上传；自动跳过密码管理器敏感内容，支持自定义忽略应用黑名单，收藏与置顶记录不受历史保留上限清理影响。
 
-## 下载与安装（macOS 15+）
+---
 
-1. 前往仓库右侧 **Releases** 页面下载最新的 `uClip-*-macos-universal.dmg`（同时支持 Apple Silicon 与 Intel Mac）。
-2. 双击打开 `.dmg`，将 **uClip.app** 拖入 **Applications** 文件夹。
-3. 开源版本使用本地自签名（未经 Apple 公证），首次打开若提示「已损坏」或「无法验证开发者」，在终端执行以下命令即可：
+## 快捷键
+
+| 快捷键 | 功能 |
+| :--- | :--- |
+| `⌥ + V` | 全局呼出 / 隐藏面板（可在设置中自定义） |
+| `↑` / `↓` 或 `⌘J` / `⌘K` | 上下移动选中条目 |
+| `Enter` / 双击 | 粘贴选中项（或多选合并粘贴）到当前光标处 |
+| `Shift + Enter` | 粘贴为纯文本（文件条目粘贴路径） |
+| `⌘ + 1` ~ `⌘ + 9` | 快速粘贴前 9 条记录（加 `⇧` 为纯文本） |
+| `⌘ + 点击` / `⇧ + ↑↓` | 多选 / 连续区间选择 |
+| `⌘ + C` | 仅复制选中项（或多选合并复制） |
+| `Tab` / `⇧ + Tab` | 切换分类（全部 / 文本 / 图片 / 文件 / 收藏） |
+| `⌘ + \` | 显示 / 隐藏右侧预览面板 |
+| `⌘ + E` | 原地编辑当前文本（编辑态 `⌘ + Enter` 保存并粘贴） |
+| `⌘ + P` | 收藏 / 取消收藏 |
+| `⌘ + Backspace` | 删除当前选中项（或批量删除） |
+| `⌘ + ,` / `⌘ + Q` | 打开偏好设置 / 退出应用 |
+| `Esc` | 依次退出编辑 → 退出多选 → 清空搜索 → 隐藏面板 |
+
+---
+
+## 下载安装
+
+前往 [Releases](https://github.com/curve-flight/uClip/releases/latest) 页面，根据 Mac 芯片架构下载对应版本（要求 **macOS 15.0+**）：
+
+| 芯片架构 | 安装包 |
+| :--- | :--- |
+| **Apple Silicon** (M1 / M2 / M3 / M4) | `uClip-*-macos-arm64.dmg` |
+| **Intel** | `uClip-*-macos-x86_64.dmg` |
+
+1. 双击打开 `.dmg`，将 **uClip.app** 拖入 **Applications（应用程序）** 文件夹。
+2. 首次启动若触发 macOS 未公证应用拦截，可在 **系统设置 → 隐私与安全性** 中点击 **仍要打开**，或执行：
    ```bash
    xattr -cr /Applications/uClip.app
    ```
-4. 首次使用回车自动粘贴功能时，请在 `系统设置 → 隐私与安全性 → 辅助功能` 中勾选 `uClip`。
+3. 首次使用回车自动粘贴功能时，请在 **系统设置 → 隐私与安全性 → 辅助功能** 中勾选 **uClip**。
 
-## 本地构建与打包
+---
 
-仅需安装 macOS Command Line Tools（无需完整版 Xcode）：
+## 从源码构建
 
 ```bash
-# 运行核心单元测试
+# 运行核心自测
 swift run -c release uClipSelfTest
 
-# 构建本机架构 .app 并直接运行
+# 构建本机架构并启动
 ./Scripts/build_app.sh --release --run
 
-# 构建并安装到 /Applications 且运行
+# 构建并安装到 /Applications
 ./Scripts/build_app.sh --install --run
 
-# 构建 Universal (arm64 + x86_64) 通用 .dmg 安装包及 SHA-256 校验文件
-./Scripts/build_dmg.sh --universal --version v1.0.0
+# 分别构建 Apple Silicon 与 Intel 独立 DMG 安装包
+./Scripts/build_dmg.sh --arch arm64 --version v1.0.2
+./Scripts/build_dmg.sh --arch x86_64 --version v1.0.2
 ```
 
+---
 
 ## License
 
-[MIT](LICENSE)
+基于 [MIT License](LICENSE) 开源。

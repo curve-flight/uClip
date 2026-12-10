@@ -8,7 +8,8 @@ let package = Package(
     ],
     products: [
         .library(name: "uClipCore", targets: ["uClipCore"]),
-        .executable(name: "uClip", targets: ["uClip"])
+        .executable(name: "uClip", targets: ["uClip"]),
+        .executable(name: "uClipOCR", targets: ["uClipOCR"])
     ],
     targets: [
         .target(
@@ -26,9 +27,15 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("Carbon"),
-                .linkedFramework("Vision"),
                 .linkedFramework("ServiceManagement"),
                 .linkedLibrary("sqlite3")
+            ]
+        ),
+        .executableTarget(
+            name: "uClipOCR",
+            path: "Sources/uClipOCR",
+            linkerSettings: [
+                .linkedFramework("Vision")
             ]
         ),
         .executableTarget(

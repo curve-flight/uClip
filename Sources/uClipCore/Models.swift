@@ -43,6 +43,7 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
     public var plainText: String
     public let rtfData: Data?
     public let htmlData: Data?
+    public let hasRichFormatting: Bool
     public let filePaths: [String]
     public let blobPath: String?
     public let thumbPath: String?
@@ -64,6 +65,7 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
         plainText: String,
         rtfData: Data? = nil,
         htmlData: Data? = nil,
+        hasRichFormatting: Bool? = nil,
         filePaths: [String] = [],
         blobPath: String? = nil,
         thumbPath: String? = nil,
@@ -84,6 +86,7 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
         self.plainText = plainText
         self.rtfData = rtfData
         self.htmlData = htmlData
+        self.hasRichFormatting = hasRichFormatting ?? (rtfData != nil || htmlData != nil)
         self.filePaths = filePaths
         self.blobPath = blobPath
         self.thumbPath = thumbPath
@@ -120,10 +123,6 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
             }
             return "\(firstName) 等 \(filePaths.count) 个文件"
         }
-    }
-
-    public var hasRichFormatting: Bool {
-        rtfData != nil || htmlData != nil
     }
 }
 

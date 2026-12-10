@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="uClip"
 BUILD_CONFIG="release"
-UNIVERSAL=false
+TARGET_ARCH="$(uname -m)"
 RUN_AFTER=false
 INSTALL_AFTER=false
 APP_VERSION=""
@@ -13,7 +13,10 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --debug) BUILD_CONFIG="debug" ;;
         --release) BUILD_CONFIG="release" ;;
-        --universal) UNIVERSAL=true ;;
+        --arch)
+            TARGET_ARCH="${2:-}"
+            shift
+            ;;
         --run) RUN_AFTER=true ;;
         --install) INSTALL_AFTER=true ;;
         --version)
@@ -22,12 +25,17 @@ while [[ $# -gt 0 ]]; do
             ;;
         *)
             echo "Unknown option: $1"
-            echo "Usage: $0 [--debug|--release] [--universal] [--version X.Y.Z] [--run] [--install]"
+            echo "Usage: $0 [--debug|--release] [--arch arm64|x86_64] [--version X.Y.Z] [--run] [--install]"
             exit 1
             ;;
     esac
     shift
 done
+
+if [[ "$TARGET_ARCH" != "arm64" && "$TARGET_ARCH" != "x86_64" ]]; then
+    echo "Unsupported architecture: $TARGET_ARCH (expected arm64 or x86_64)"
+    exit 1
+fi
 
 cd "$ROOT_DIR"
 
@@ -35,17 +43,11 @@ DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 ICON_PATH="$ROOT_DIR/Resources/AppIcon.icns"
 
-if [[ "$UNIVERSAL" == true ]]; then
-    echo "==> Building $APP_NAME ($BUILD_CONFIG, Universal arm64 + x86_64)..."
-    swift build -c "$BUILD_CONFIG" --arch arm64
-    swift build -c "$BUILD_CONFIG" --arch x86_64
-    ARM_BIN="$(swift build -c "$BUILD_CONFIG" --arch arm64 --show-bin-path)/$APP_NAME"
-    X86_BIN="$(swift build -c "$BUILD_CONFIG" --arch x86_64 --show-bin-path)/$APP_NAME"
-else
-    echo "==> Building $APP_NAME ($BUILD_CONFIG)..."
-    swift build -c "$BUILD_CONFIG"
-    BIN_PATH="$(swift build -c "$BUILD_CONFIG" --show-bin-path)/$APP_NAME"
-fi
+echo "==> Building $APP_NAME + uClipOCR ($BUILD_CONFIG, $TARGET_ARCH)..."
+swift build -c "$BUILD_CONFIG" --arch "$TARGET_ARCH"
+BIN_DIR="$(swift build -c "$BUILD_CONFIG" --arch "$TARGET_ARCH" --show-bin-path)"
+BIN_PATH="$BIN_DIR/$APP_NAME"
+OCR_BIN_PATH="$BIN_DIR/uClipOCR"
 
 if [[ ! -f "$ICON_PATH" ]]; then
     echo "==> Generating AppIcon.icns..."
@@ -55,18 +57,15 @@ if [[ ! -f "$ICON_PATH" ]]; then
     rm -rf "$(dirname "$TMP_ICONSET")"
 fi
 
-echo "==> Assembling $APP_BUNDLE..."
+echo "==> Assembling $APP_BUNDLE ($TARGET_ARCH)..."
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
-if [[ "$UNIVERSAL" == true ]]; then
-    lipo -create "$ARM_BIN" "$X86_BIN" -output "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
-else
-    cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
-fi
+cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+cp "$OCR_BIN_PATH" "$APP_BUNDLE/Contents/MacOS/uClipOCR"
 cp "$ROOT_DIR/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
 cp "$ICON_PATH" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
-chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_NAME" "$APP_BUNDLE/Contents/MacOS/uClipOCR"
 
 if [[ -n "$APP_VERSION" ]]; then
     CLEAN_VER="${APP_VERSION#v}"
@@ -79,7 +78,7 @@ echo "==> Ad-hoc code signing..."
 codesign --force --deep --sign - "$APP_BUNDLE"
 codesign --verify --verbose "$APP_BUNDLE"
 
-echo "==> Built successfully: $APP_BUNDLE"
+echo "==> Built successfully: $APP_BUNDLE ($TARGET_ARCH)"
 
 if [[ "$INSTALL_AFTER" == true ]]; then
     echo "==> Installing to /Applications/$APP_NAME.app..."

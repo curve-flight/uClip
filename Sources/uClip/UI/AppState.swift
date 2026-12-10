@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 import Observation
 import uClipCore
 
@@ -50,6 +51,7 @@ final class AppState {
     var onPreviewPaneToggled: ((Bool) -> Void)?
     var onMenuBarVisibilityChanged: ((Bool) -> Void)?
     var previousFrontmostApp: NSRunningApplication?
+    @ObservationIgnored var isPanelVisible: Bool = false
 
     // Caches
     private let thumbCache = NSCache<NSString, NSImage>()
@@ -67,23 +69,25 @@ final class AppState {
         self.store = try SQLiteStore(dbURL: baseDir.appendingPathComponent("history.db"))
         self.settingsStore = SettingsStore()
         self.settings = settingsStore.load()
-        self.pasteService = PasteService(blobStorage: blobStorage)
+        self.pasteService = PasteService(blobStorage: blobStorage, store: store)
         self.ocrService = OCRService()
         self.hotKeyManager = HotKeyManager()
         self.accessibilityTrusted = PasteService.isAccessibilityTrusted(prompt: false)
 
-        thumbCache.countLimit = 240
-        fullImageCache.countLimit = 24
-        appIconCache.countLimit = 100
-        fileIconCache.countLimit = 120
+        thumbCache.countLimit = 80
+        thumbCache.totalCostLimit = 6 * 1024 * 1024       // 6 MB
+        fullImageCache.countLimit = 4
+        fullImageCache.totalCostLimit = 12 * 1024 * 1024  // 12 MB
+        appIconCache.countLimit = 48
+        appIconCache.totalCostLimit = 2 * 1024 * 1024     // 2 MB
+        fileIconCache.countLimit = 48
+        fileIconCache.totalCostLimit = 2 * 1024 * 1024    // 2 MB
 
         self.monitor = ClipboardMonitor(blobStorage: blobStorage) { [weak self] draft in
             self?.handleCapturedDraft(draft)
         }
         self.monitor.updateIgnoredBundleIds(settings.ignoredBundleIds)
         self.monitor.start()
-
-        refreshItems()
     }
 
     // MARK: - Computed Selection Helpers
@@ -122,6 +126,28 @@ final class AppState {
         focusSearchTrigger &+= 1
     }
 
+    /// Drops heavy preview bitmaps immediately when panel hides while keeping list warm for rapid re-open.
+    func releaseTransientCachesOnHide() {
+        fullImageCache.removeAllObjects()
+    }
+
+    /// Releases in-memory list data, icon/thumbnail caches, and SQLite page cache after idle timeout.
+    func releaseIdleMemory() {
+        toastTask?.cancel()
+        toastTask = nil
+        toastMessage = nil
+        cancelEditing()
+        exitMultiSelect()
+        selectedItemId = nil
+        hasExplicitSelection = false
+        items.removeAll(keepingCapacity: false)
+        thumbCache.removeAllObjects()
+        fullImageCache.removeAllObjects()
+        appIconCache.removeAllObjects()
+        fileIconCache.removeAllObjects()
+        store.releaseMemory()
+    }
+
     func togglePauseMonitoring() {
         isMonitoringPaused.toggle()
         monitor.setPaused(isMonitoringPaused)
@@ -138,7 +164,9 @@ final class AppState {
             if !pruned.isEmpty {
                 blobStorage.removeFiles(pruned)
             }
-            refreshItems(preserveSelection: true)
+            if isPanelVisible {
+                refreshItems(preserveSelection: true)
+            }
 
             if isNew, item.type == .image, settings.enableOCR, let blobPath = item.blobPath {
                 scheduleOCR(for: item.id, blobPath: blobPath)
@@ -163,7 +191,9 @@ final class AppState {
             }.value
 
             guard !cleaned.isEmpty, let self else { return }
-            self.refreshItems(preserveSelection: true)
+            if self.isPanelVisible {
+                self.refreshItems(preserveSelection: true)
+            }
         }
     }
 
@@ -589,7 +619,11 @@ final class AppState {
         thumbCache.removeAllObjects()
         fullImageCache.removeAllObjects()
         exitMultiSelect()
-        refreshItems(preserveSelection: false)
+        if isPanelVisible {
+            refreshItems(preserveSelection: false)
+        } else {
+            items.removeAll(keepingCapacity: false)
+        }
         showToast("已清理非收藏记录")
     }
 
@@ -600,7 +634,12 @@ final class AppState {
         fullImageCache.removeAllObjects()
         exitMultiSelect()
         cancelEditing()
-        refreshItems(preserveSelection: false)
+        if isPanelVisible {
+            refreshItems(preserveSelection: false)
+        } else {
+            items.removeAll(keepingCapacity: false)
+            totalCount = 0
+        }
         showToast("已清空全部剪贴板记录")
     }
 
@@ -625,7 +664,9 @@ final class AppState {
             retentionDays: settings.retentionDays
         ), !pruned.isEmpty {
             blobStorage.removeFiles(pruned)
-            refreshItems(preserveSelection: true)
+            if isPanelVisible {
+                refreshItems(preserveSelection: true)
+            }
         }
     }
 
@@ -643,8 +684,8 @@ final class AppState {
             return cached
         }
         let url = blobStorage.fullURL(for: rel)
-        guard let img = NSImage(contentsOf: url) else { return nil }
-        thumbCache.setObject(img, forKey: key)
+        guard let (img, cost) = Self.downsampledImage(at: url, maxPixelSize: 160) else { return nil }
+        thumbCache.setObject(img, forKey: key, cost: cost)
         return img
     }
 
@@ -655,8 +696,9 @@ final class AppState {
             return cached
         }
         let url = blobStorage.fullURL(for: rel)
-        guard let img = NSImage(contentsOf: url) else { return nil }
-        fullImageCache.setObject(img, forKey: key)
+        // Downsample for preview pane (Retina crisp up to 1400px) while pasting/saving always uses lossless original file.
+        guard let (img, cost) = Self.downsampledImage(at: url, maxPixelSize: 1400) else { return nil }
+        fullImageCache.setObject(img, forKey: key, cost: cost)
         return img
     }
 
@@ -669,21 +711,86 @@ final class AppState {
         guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else {
             return nil
         }
-        let icon = NSWorkspace.shared.icon(forFile: appURL.path)
-        icon.size = NSSize(width: 18, height: 18)
-        appIconCache.setObject(icon, forKey: key)
+        let rawIcon = NSWorkspace.shared.icon(forFile: appURL.path)
+        let (icon, cost) = Self.rasterizedIcon(rawIcon, pointSize: 18, pixelSize: 36)
+        appIconCache.setObject(icon, forKey: key, cost: cost)
         return icon
     }
 
     func fileIcon(for path: String) -> NSImage {
-        let key = path as NSString
+        let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+        let cacheKey: String
+        if !ext.isEmpty && ext != "app" && ext != "bundle" && ext != "prefpane" {
+            cacheKey = "ext:\(ext)"
+        } else {
+            cacheKey = "path:\(path)"
+        }
+
+        let key = cacheKey as NSString
         if let cached = fileIconCache.object(forKey: key) {
             return cached
         }
-        let icon = NSWorkspace.shared.icon(forFile: path)
-        icon.size = NSSize(width: 32, height: 32)
-        fileIconCache.setObject(icon, forKey: key)
+        let rawIcon = NSWorkspace.shared.icon(forFile: path)
+        let (icon, cost) = Self.rasterizedIcon(rawIcon, pointSize: 64, pixelSize: 128)
+        fileIconCache.setObject(icon, forKey: key, cost: cost)
         return icon
+    }
+
+    private static func downsampledImage(at url: URL, maxPixelSize: Int) -> (NSImage, Int)? {
+        autoreleasepool {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true
+            ]
+            guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                return nil
+            }
+            let cost = max(1, cgImage.bytesPerRow * cgImage.height)
+            let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+            return (image, cost)
+        }
+    }
+
+    /// Rasterizes a multi-representation .icns NSImage into a single compact bitmap
+    /// so NSCache does not retain unused 1024x1024 icon representations in memory.
+    private static func rasterizedIcon(_ source: NSImage, pointSize: CGFloat, pixelSize: Int) -> (NSImage, Int) {
+        autoreleasepool {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+            guard let ctx = CGContext(
+                data: nil,
+                width: pixelSize,
+                height: pixelSize,
+                bitsPerComponent: 8,
+                bytesPerRow: pixelSize * 4,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            ) else {
+                source.size = NSSize(width: pointSize, height: pointSize)
+                return (source, pixelSize * pixelSize * 4)
+            }
+
+            let graphicsContext = NSGraphicsContext(cgContext: ctx, flipped: false)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = graphicsContext
+            source.draw(
+                in: NSRect(x: 0, y: 0, width: pixelSize, height: pixelSize),
+                from: .zero,
+                operation: .copy,
+                fraction: 1.0
+            )
+            NSGraphicsContext.restoreGraphicsState()
+
+            guard let cgImage = ctx.makeImage() else {
+                source.size = NSSize(width: pointSize, height: pointSize)
+                return (source, pixelSize * pixelSize * 4)
+            }
+            let compact = NSImage(cgImage: cgImage, size: NSSize(width: pointSize, height: pointSize))
+            return (compact, cgImage.bytesPerRow * cgImage.height)
+        }
     }
 
     func showToast(_ message: String) {

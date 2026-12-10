@@ -6,6 +6,7 @@ import SwiftUI
 final class FloatingPanel: NSPanel {
     var shouldHideOnResignKey: (() -> Bool)?
     var onHide: (() -> Void)?
+    private var isHiding = false
 
     init(contentRect: NSRect) {
         super.init(
@@ -28,6 +29,7 @@ final class FloatingPanel: NSPanel {
         hasShadow = true
         animationBehavior = .utilityWindow
         hidesOnDeactivate = false
+        isReleasedWhenClosed = false
         minSize = NSSize(width: 380, height: 360)
         maxSize = NSSize(width: 1600, height: 1100)
 
@@ -67,6 +69,9 @@ final class FloatingPanel: NSPanel {
     }
 
     func hidePanel() {
+        guard isVisible, !isHiding else { return }
+        isHiding = true
+        defer { isHiding = false }
         orderOut(nil)
         onHide?()
     }

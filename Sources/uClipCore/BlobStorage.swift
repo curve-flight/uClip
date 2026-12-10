@@ -35,52 +35,54 @@ public final class BlobStorage: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        guard let source = CGImageSourceCreateWithData(rawImageData as CFData, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-            throw NSError(domain: "uClip.BlobStorage", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid image data"])
-        }
-
-        let width = cgImage.width
-        let height = cgImage.height
-
-        let prefix = String(contentHash.prefix(24))
-        let blobRel = "blobs/\(prefix).png"
-        let thumbRel = "thumbs/\(prefix)_thumb.png"
-        let blobURL = baseDirectory.appendingPathComponent(blobRel)
-        let thumbURL = baseDirectory.appendingPathComponent(thumbRel)
-
-        let pngData: Data
-        if let encoded = encodePNG(cgImage) {
-            pngData = encoded
-        } else {
-            pngData = rawImageData
-        }
-
-        if !fileManager.fileExists(atPath: blobURL.path) {
-            try pngData.write(to: blobURL, options: .atomic)
-        }
-
-        var finalThumbRel: String? = nil
-        let thumbOptions: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxThumbDimension,
-            kCGImageSourceCreateThumbnailWithTransform: true
-        ]
-        if let thumbImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary),
-           let thumbData = encodePNG(thumbImage) {
-            if !fileManager.fileExists(atPath: thumbURL.path) {
-                try? thumbData.write(to: thumbURL, options: .atomic)
+        return try autoreleasepool {
+            guard let source = CGImageSourceCreateWithData(rawImageData as CFData, nil),
+                  let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                throw NSError(domain: "uClip.BlobStorage", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid image data"])
             }
-            finalThumbRel = thumbRel
-        }
 
-        return SavedImageBlob(
-            blobRelPath: blobRel,
-            thumbRelPath: finalThumbRel,
-            width: width,
-            height: height,
-            byteSize: pngData.count
-        )
+            let width = cgImage.width
+            let height = cgImage.height
+
+            let prefix = String(contentHash.prefix(24))
+            let blobRel = "blobs/\(prefix).png"
+            let thumbRel = "thumbs/\(prefix)_thumb.png"
+            let blobURL = baseDirectory.appendingPathComponent(blobRel)
+            let thumbURL = baseDirectory.appendingPathComponent(thumbRel)
+
+            let pngData: Data
+            if let encoded = encodePNG(cgImage) {
+                pngData = encoded
+            } else {
+                pngData = rawImageData
+            }
+
+            if !fileManager.fileExists(atPath: blobURL.path) {
+                try pngData.write(to: blobURL, options: .atomic)
+            }
+
+            var finalThumbRel: String? = nil
+            let thumbOptions: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxThumbDimension,
+                kCGImageSourceCreateThumbnailWithTransform: true
+            ]
+            if let thumbImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary),
+               let thumbData = encodePNG(thumbImage) {
+                if !fileManager.fileExists(atPath: thumbURL.path) {
+                    try? thumbData.write(to: thumbURL, options: .atomic)
+                }
+                finalThumbRel = thumbRel
+            }
+
+            return SavedImageBlob(
+                blobRelPath: blobRel,
+                thumbRelPath: finalThumbRel,
+                width: width,
+                height: height,
+                byteSize: pngData.count
+            )
+        }
     }
 
     public func removeFiles(blobPath: String?, thumbPath: String?) {

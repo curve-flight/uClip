@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build-and-release:
-    runs-on: macos-15
+    runs-on: macos-latest
 
     steps:
       - name: Checkout repository
@@ -23,7 +23,7 @@ jobs:
       - name: Run core self-tests
         run: swift run -c release uClipSelfTest
 
-      - name: Determine release tag
+      - name: Determine release metadata
         id: meta
         run: |
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
@@ -36,18 +36,21 @@ jobs:
             echo "release_name=uClip Latest (Rolling Build)" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build Universal macOS .app & .dmg
+      - name: Build Apple Silicon (arm64) & Intel (x86_64) DMGs
         run: |
           chmod +x Scripts/build_app.sh Scripts/build_dmg.sh Scripts/pack_icon.swift
-          ./Scripts/build_dmg.sh --universal --version "${{ steps.meta.outputs.tag }}"
+          ./Scripts/build_dmg.sh --arch arm64 --version "${{ steps.meta.outputs.tag }}"
+          ./Scripts/build_dmg.sh --arch x86_64 --version "${{ steps.meta.outputs.tag }}"
 
-      - name: Upload DMG workflow artifact
+      - name: Upload DMG artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: uClip-${{ steps.meta.outputs.tag }}-macos-dmg
+          name: uClip-${{ steps.meta.outputs.tag }}-macos-dmgs
           path: |
-            dist/*.dmg
-            dist/*.dmg.sha256
+            dist/*-macos-arm64.dmg
+            dist/*-macos-arm64.dmg.sha256
+            dist/*-macos-x86_64.dmg
+            dist/*-macos-x86_64.dmg.sha256
 
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
@@ -58,13 +61,19 @@ jobs:
           generate_release_notes: true
           make_latest: ${{ steps.meta.outputs.prerelease == 'false' }}
           files: |
-            dist/*.dmg
-            dist/*.dmg.sha256
+            dist/*-macos-arm64.dmg
+            dist/*-macos-arm64.dmg.sha256
+            dist/*-macos-x86_64.dmg
+            dist/*-macos-x86_64.dmg.sha256
           body: |
-            ### 安装说明（macOS 15+，支持 Apple Silicon & Intel 通用版）
-            1. 下载下方的 `.dmg` 文件并双击打开，将 **uClip.app** 拖入 **Applications（应用程序）** 文件夹。
-            2. 因为开源版本使用本地自签名（未经 Apple 公证），首次打开若系统提示「已损坏」或「无法验证开发者」，在终端执行以下命令即可正常打开：
+            ### 下载选择（macOS 15+）
+            - **Apple Silicon (M1 / M2 / M3 / M4)**：`uClip-*-macos-arm64.dmg`
+            - **Intel Mac**：`uClip-*-macos-x86_64.dmg`
+
+            ### 首次安装说明
+            1. 打开 `.dmg` 并将 **uClip.app** 拖入 **Applications** 文件夹。
+            2. 若首次启动触发系统安全拦截，可在 `系统设置 → 隐私与安全性` 中点击「仍要打开」，或执行：
                ```bash
                xattr -cr /Applications/uClip.app
                ```
-            3. 首次自动粘贴时，请在 `系统设置 → 隐私与安全性 → 辅助功能` 中勾选 `uClip`。
+            3. 在 `系统设置 → 隐私与安全性 → 辅助功能` 中勾选 `uClip` 以启用回车自动粘贴。

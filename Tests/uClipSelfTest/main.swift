@@ -208,6 +208,38 @@ record(runTest("OCR search, favorite pruning protection, text editing, and blob 
     try assertTrue(remaining.contains(where: { $0.id == fav.id }))
 })
 
+record(runTest("Lazy rich-text payload loading and SQLite memory release") {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let store = try SQLiteStore(dbURL: dir.appendingPathComponent("rich.db"))
+    let rtf = Data("{\\rtf1\\ansi Hello}".utf8)
+    let html = Data("<b>Hello</b>".utf8)
+
+    let inserted = try store.upsert(
+        NewClipDraft(
+            type: .text,
+            contentHash: ContentAnalyzer.sha256Hex("text:Hello"),
+            plainText: "Hello",
+            rtfData: rtf,
+            htmlData: html,
+            byteSize: 5
+        )
+    ).item
+
+    let listItems = try store.fetchItems(filter: .text)
+    try assertEqual(listItems.count, 1)
+    try assertTrue(listItems[0].hasRichFormatting, "hasRichFormatting should stay true")
+    try assertTrue(listItems[0].rtfData == nil, "list fetch should omit rtfData blob")
+    try assertTrue(listItems[0].htmlData == nil, "list fetch should omit htmlData blob")
+
+    let payload = try store.fetchRichPayload(id: inserted.id)
+    try assertEqual(payload.rtfData, rtf)
+    try assertEqual(payload.htmlData, html)
+
+    store.releaseMemory()
+})
+
 print("Done: \(passed) passed, \(failed) failed.")
 if failed > 0 {
     exit(1)

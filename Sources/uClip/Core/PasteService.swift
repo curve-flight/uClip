@@ -7,9 +7,11 @@ import uClipCore
 @MainActor
 final class PasteService {
     private let blobStorage: BlobStorage
+    private let store: SQLiteStore
 
-    init(blobStorage: BlobStorage) {
+    init(blobStorage: BlobStorage, store: SQLiteStore) {
         self.blobStorage = blobStorage
+        self.store = store
     }
 
     static func isAccessibilityTrusted(prompt: Bool = false) -> Bool {
@@ -32,18 +34,27 @@ final class PasteService {
 
         switch item.type {
         case .text:
-            let pbItem = NSPasteboardItem()
-            pbItem.setString(item.plainText, forType: .string)
-            if !plainTextOnly {
-                if let rtf = item.rtfData {
-                    pbItem.setData(rtf, forType: .rtf)
+            autoreleasepool {
+                let pbItem = NSPasteboardItem()
+                pbItem.setString(item.plainText, forType: .string)
+                if !plainTextOnly {
+                    var rtf = item.rtfData
+                    var html = item.htmlData
+                    if rtf == nil && html == nil && item.hasRichFormatting,
+                       let payload = try? store.fetchRichPayload(id: item.id) {
+                        rtf = payload.rtfData
+                        html = payload.htmlData
+                    }
+                    if let rtf {
+                        pbItem.setData(rtf, forType: .rtf)
+                    }
+                    if let html {
+                        pbItem.setData(html, forType: .html)
+                    }
                 }
-                if let html = item.htmlData {
-                    pbItem.setData(html, forType: .html)
-                }
+                pbItem.setData(Data(), forType: ClipboardMonitor.internalMarkerType)
+                pb.writeObjects([pbItem])
             }
-            pbItem.setData(Data(), forType: ClipboardMonitor.internalMarkerType)
-            pb.writeObjects([pbItem])
 
         case .image:
             if plainTextOnly {
@@ -53,15 +64,17 @@ final class PasteService {
                 pbItem.setData(Data(), forType: ClipboardMonitor.internalMarkerType)
                 pb.writeObjects([pbItem])
             } else if let blobPath = item.blobPath {
-                let url = blobStorage.fullURL(for: blobPath)
-                if let pngData = try? Data(contentsOf: url) {
-                    let pbItem = NSPasteboardItem()
-                    pbItem.setData(pngData, forType: .png)
-                    if let nsImage = NSImage(data: pngData), let tiff = nsImage.tiffRepresentation {
-                        pbItem.setData(tiff, forType: .tiff)
+                autoreleasepool {
+                    let url = blobStorage.fullURL(for: blobPath)
+                    if let pngData = try? Data(contentsOf: url) {
+                        let pbItem = NSPasteboardItem()
+                        pbItem.setData(pngData, forType: .png)
+                        if let nsImage = NSImage(data: pngData), let tiff = nsImage.tiffRepresentation {
+                            pbItem.setData(tiff, forType: .tiff)
+                        }
+                        pbItem.setData(Data(), forType: ClipboardMonitor.internalMarkerType)
+                        pb.writeObjects([pbItem])
                     }
-                    pbItem.setData(Data(), forType: ClipboardMonitor.internalMarkerType)
-                    pb.writeObjects([pbItem])
                 }
             }
 

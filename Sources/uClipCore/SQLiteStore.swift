@@ -50,6 +50,7 @@ public final class SQLiteStore: @unchecked Sendable {
         try execute("PRAGMA journal_mode = WAL;")
         try execute("PRAGMA synchronous = NORMAL;")
         try execute("PRAGMA foreign_keys = ON;")
+        try execute("PRAGMA cache_size = -1024;")
 
         try execute("""
             CREATE TABLE IF NOT EXISTS clip_items (
@@ -178,7 +179,12 @@ public final class SQLiteStore: @unchecked Sendable {
         return (inserted, true)
     }
 
-    public func fetchItems(filter: FilterTab, query: String = "", limit: Int = 300) throws -> [ClipItem] {
+    public func fetchItems(
+        filter: FilterTab,
+        query: String = "",
+        limit: Int = 300,
+        includeRichData: Bool = false
+    ) throws -> [ClipItem] {
         lock.lock()
         defer { lock.unlock() }
 
@@ -218,11 +224,13 @@ public final class SQLiteStore: @unchecked Sendable {
         }
 
         let whereSQL = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
+        let richCols = includeRichData ? "rtf_data, html_data" : "NULL, NULL"
         let sql = """
-            SELECT id, type, content_hash, plain_text, rtf_data, html_data,
+            SELECT id, type, content_hash, plain_text, \(richCols),
                    file_paths_json, blob_path, thumb_path, image_width, image_height,
                    byte_size, ocr_text, source_app_name, source_bundle_id,
-                   is_pinned, is_favorite, created_at, updated_at
+                   is_pinned, is_favorite, created_at, updated_at,
+                   (rtf_data IS NOT NULL OR html_data IS NOT NULL) AS has_rich
             FROM clip_items
             \(whereSQL)
             ORDER BY is_pinned DESC, updated_at DESC
@@ -239,11 +247,35 @@ public final class SQLiteStore: @unchecked Sendable {
 
         var items: [ClipItem] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
-            if let item = readRow(stmt) {
+            if let item = readRow(stmt, hasRichFlagColumn: true) {
                 items.append(item)
             }
         }
         return items
+    }
+
+    public func fetchRichPayload(id: Int64) throws -> (rtfData: Data?, htmlData: Data?) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let stmt = try prepare("SELECT rtf_data, html_data FROM clip_items WHERE id = ? LIMIT 1;")
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int64(stmt, 1, id)
+        if sqlite3_step(stmt) == SQLITE_ROW {
+            return (
+                columnOptionalBlob(stmt, index: 0),
+                columnOptionalBlob(stmt, index: 1)
+            )
+        }
+        return (nil, nil)
+    }
+
+    public func releaseMemory() {
+        lock.lock()
+        defer { lock.unlock() }
+        if let db {
+            sqlite3_db_release_memory(db)
+        }
     }
 
     public func countItems(filter: FilterTab = .all) throws -> Int {
@@ -496,7 +528,7 @@ public final class SQLiteStore: @unchecked Sendable {
         )
     }
 
-    private func readRow(_ stmt: OpaquePointer?) -> ClipItem? {
+    private func readRow(_ stmt: OpaquePointer?, hasRichFlagColumn: Bool = false) -> ClipItem? {
         guard let stmt else { return nil }
         let id = sqlite3_column_int64(stmt, 0)
         let typeRaw = columnText(stmt, index: 1)
@@ -518,6 +550,9 @@ public final class SQLiteStore: @unchecked Sendable {
         let isFavorite = sqlite3_column_int(stmt, 16) != 0
         let createdAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 17))
         let updatedAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 18))
+        let hasRich = hasRichFlagColumn
+            ? (sqlite3_column_int(stmt, 19) != 0)
+            : (rtfData != nil || htmlData != nil)
 
         return ClipItem(
             id: id,
@@ -526,6 +561,7 @@ public final class SQLiteStore: @unchecked Sendable {
             plainText: plainText,
             rtfData: rtfData,
             htmlData: htmlData,
+            hasRichFormatting: hasRich,
             filePaths: decodePaths(filePathsJSON),
             blobPath: blobPath,
             thumbPath: thumbPath,

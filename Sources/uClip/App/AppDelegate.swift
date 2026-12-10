@@ -1,15 +1,21 @@
 import AppKit
 import Carbon
+import Darwin
 import SwiftUI
 import uClipCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var appState: AppState!
-    private var floatingPanel: FloatingPanel!
+    private var floatingPanel: FloatingPanel?
     private var statusBar: StatusBarController!
     private var settingsWindow: NSWindow?
     private var keyMonitor: Any?
+    private var idleReclaimWorkItem: DispatchWorkItem?
+
+    /// Keep the panel warm briefly after hide so rapid back-to-back pastes open in 0ms,
+    /// then tear down CoreAnimation surfaces & SwiftUI view graph for ultra-low idle RAM.
+    private let idleReclaimDelay: TimeInterval = 20
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let bundleId = Bundle.main.bundleIdentifier {
@@ -33,16 +39,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
-        setupFloatingPanel()
         setupStatusBar()
         registerGlobalHotKey()
         installLocalKeyMonitor()
 
         appState.onRequestHidePanel = { [weak self] in
-            self?.floatingPanel.hidePanel()
+            self?.floatingPanel?.hidePanel()
         }
         appState.onRequestResignKey = { [weak self] in
-            self?.floatingPanel.resignKey()
+            self?.floatingPanel?.resignKey()
         }
         appState.onRequestOpenSettings = { [weak self] in
             self?.openSettingsWindow()
@@ -57,6 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        idleReclaimWorkItem?.cancel()
+        idleReclaimWorkItem = nil
         appState?.hotKeyManager.unregister()
         appState?.monitor.stop()
         if let keyMonitor {
@@ -64,9 +71,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    // MARK: - Setup
+    // MARK: - Setup & Lazy Panel Lifecycle
 
-    private func setupFloatingPanel() {
+    private func ensureFloatingPanel() -> FloatingPanel {
+        if let existing = floatingPanel {
+            return existing
+        }
         let initialWidth = max(380, appState.settings.windowWidth)
         let initialHeight = max(360, appState.settings.windowHeight)
         let panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: initialWidth, height: initialHeight))
@@ -83,8 +93,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if self.appState.isEditingSelected { return false }
             return true
         }
+        panel.onHide = { [weak self] in
+            self?.handlePanelDidHide()
+        }
 
         self.floatingPanel = panel
+        return panel
+    }
+
+    private func handlePanelDidHide() {
+        appState.isPanelVisible = false
+        appState.releaseTransientCachesOnHide()
+        scheduleIdleMemoryReclaim()
+    }
+
+    private func scheduleIdleMemoryReclaim() {
+        idleReclaimWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.reclaimIdleMemoryIfHidden()
+            }
+        }
+        idleReclaimWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + idleReclaimDelay, execute: workItem)
+    }
+
+    private func reclaimIdleMemoryIfHidden() {
+        idleReclaimWorkItem = nil
+        guard !appState.isPanelVisible,
+              !appState.isPinnedWindow,
+              floatingPanel?.isVisible != true else {
+            return
+        }
+
+        if let panel = floatingPanel {
+            panel.delegate = nil
+            panel.onHide = nil
+            panel.shouldHideOnResignKey = nil
+            panel.contentView = nil
+            panel.close()
+            floatingPanel = nil
+        }
+
+        if settingsWindow?.isVisible != true {
+            appState.releaseIdleMemory()
+        }
+
+        // Return freed empty heap pages back to the macOS kernel on the next runloop turn.
+        DispatchQueue.main.async {
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
@@ -92,7 +150,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appState.saveWindowSize(width: window.frame.width, height: window.frame.height)
     }
 
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        if window === settingsWindow {
+            window.delegate = nil
+            window.contentView = nil
+            settingsWindow = nil
+            if !appState.isPanelVisible && floatingPanel == nil {
+                appState.releaseIdleMemory()
+            }
+            DispatchQueue.main.async {
+                malloc_zone_pressure_relief(nil, 0)
+            }
+        }
+    }
+
     private func adjustPanelWidthForPreviewToggle(showPreview: Bool) {
+        guard let floatingPanel else { return }
         var frame = floatingPanel.frame
         if showPreview {
             floatingPanel.minSize = NSSize(width: 560, height: 360)
@@ -146,25 +220,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - Window Control
 
     func togglePanel() {
-        if floatingPanel.isVisible {
-            floatingPanel.hidePanel()
+        if let panel = floatingPanel, panel.isVisible {
+            panel.hidePanel()
         } else {
             showPanel()
         }
     }
 
     func showPanel() {
+        idleReclaimWorkItem?.cancel()
+        idleReclaimWorkItem = nil
+
         let currentFront = NSWorkspace.shared.frontmostApplication
         if currentFront?.bundleIdentifier != Bundle.main.bundleIdentifier {
             appState.previousFrontmostApp = currentFront
         }
+        let panel = ensureFloatingPanel()
+        appState.isPanelVisible = true
         appState.prepareForShow()
-        floatingPanel.showCenteredOnActiveScreen()
+        panel.showCenteredOnActiveScreen()
     }
 
     func openSettingsWindow() {
         if !appState.isPinnedWindow {
-            floatingPanel.hidePanel()
+            floatingPanel?.hidePanel()
         }
 
         if let settingsWindow {
@@ -183,6 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             defer: false
         )
         window.title = "uClip 偏好设置"
+        window.delegate = self
         window.contentView = NSHostingView(rootView: view)
         window.center()
         window.isReleasedWhenClosed = false
@@ -202,7 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func handleKeyDown(_ event: NSEvent) -> NSEvent? {
-        guard floatingPanel.isVisible, floatingPanel.isKeyWindow else {
+        guard let floatingPanel, floatingPanel.isVisible, floatingPanel.isKeyWindow else {
             return event
         }
 

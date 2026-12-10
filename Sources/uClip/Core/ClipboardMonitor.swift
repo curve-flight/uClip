@@ -64,11 +64,12 @@ final class ClipboardMonitor {
     func start() {
         stop()
         lastChangeCount = pasteboard.changeCount
-        let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+        let timer = Timer(timeInterval: 0.35, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
                 self?.checkPasteboard()
             }
         }
+        timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -88,101 +89,103 @@ final class ClipboardMonitor {
     }
 
     private func processCurrentPasteboard(expectedChangeCount: Int, allowRetryForPromisedImage: Bool) {
-        guard pasteboard.changeCount == expectedChangeCount else { return }
-        guard let types = pasteboard.types, !types.isEmpty else { return }
+        autoreleasepool {
+            guard pasteboard.changeCount == expectedChangeCount else { return }
+            guard let types = pasteboard.types, !types.isEmpty else { return }
 
-        // Skip internal writes triggered by uClip itself.
-        if types.contains(Self.internalMarkerType) {
-            return
-        }
-
-        // Skip password managers / concealed data.
-        for secretType in Self.concealedTypes where types.contains(secretType) {
-            return
-        }
-
-        let frontApp = NSWorkspace.shared.frontmostApplication
-        let bundleId = frontApp?.bundleIdentifier
-        let appName = frontApp?.localizedName
-
-        if let bundleId, ignoredBundleIds.contains(bundleId) {
-            return
-        }
-        if bundleId == Bundle.main.bundleIdentifier {
-            return
-        }
-
-        let isFinderCopy = types.contains(Self.finderNodeRefType)
-        let fileURLs = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
-
-        // 1. Finder file copies: always treat as file records (Finder also attaches file icon TIFF/ICNS).
-        if isFinderCopy && !fileURLs.isEmpty {
-            captureFiles(fileURLs, appName: appName, bundleId: bundleId)
-            return
-        }
-
-        // 2. Non-Finder single image file URL (e.g., WeChat / QQ / Feishu / browser copying a temp screenshot file)
-        if !isFinderCopy && fileURLs.count == 1 {
-            let url = fileURLs[0]
-            if Self.imageFileExtensions.contains(url.pathExtension.lowercased()),
-               let fileImageData = try? Data(contentsOf: url),
-               !fileImageData.isEmpty {
-                captureImageData(fileImageData, appName: appName, bundleId: bundleId)
+            // Skip internal writes triggered by uClip itself.
+            if types.contains(Self.internalMarkerType) {
                 return
             }
-        }
 
-        // 3. Direct image data (screenshots, copy image from browser/chat/design apps).
-        // Ignore pure file-icon TIFFs that accompany icns.
-        let hasImageTypeDeclaration = types.contains(where: { Self.directImageTypes.contains($0) })
-        let isLikelyFileIconOnly = types.contains(Self.icnsType) && !fileURLs.isEmpty
-
-        if !isLikelyFileIconOnly, let imageData = extractImageData() {
-            // Check if this is actually a rich-text copy with an embedded thumbnail vs a real image copy.
-            // Screenshots and "Copy Image" usually have no text, or only a filename / single URL / short alt text.
-            let plainText = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let hasRTF = pasteboard.data(forType: .rtf) != nil
-            let isRichTextArticle = hasRTF && plainText.count > 40
-
-            if !isRichTextArticle {
-                captureImageData(imageData, appName: appName, bundleId: bundleId)
+            // Skip password managers / concealed data.
+            for secretType in Self.concealedTypes where types.contains(secretType) {
                 return
             }
-        } else if !isLikelyFileIconOnly && hasImageTypeDeclaration && allowRetryForPromisedImage {
-            // Some screenshot tools announce the UTI first and fulfill promised image bytes a moment later.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                self?.processCurrentPasteboard(
-                    expectedChangeCount: expectedChangeCount,
-                    allowRetryForPromisedImage: false
+
+            let frontApp = NSWorkspace.shared.frontmostApplication
+            let bundleId = frontApp?.bundleIdentifier
+            let appName = frontApp?.localizedName
+
+            if let bundleId, ignoredBundleIds.contains(bundleId) {
+                return
+            }
+            if bundleId == Bundle.main.bundleIdentifier {
+                return
+            }
+
+            let isFinderCopy = types.contains(Self.finderNodeRefType)
+            let fileURLs = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+
+            // 1. Finder file copies: always treat as file records (Finder also attaches file icon TIFF/ICNS).
+            if isFinderCopy && !fileURLs.isEmpty {
+                captureFiles(fileURLs, appName: appName, bundleId: bundleId)
+                return
+            }
+
+            // 2. Non-Finder single image file URL (e.g., WeChat / QQ / Feishu / browser copying a temp screenshot file)
+            if !isFinderCopy && fileURLs.count == 1 {
+                let url = fileURLs[0]
+                if Self.imageFileExtensions.contains(url.pathExtension.lowercased()),
+                   let fileImageData = try? Data(contentsOf: url),
+                   !fileImageData.isEmpty {
+                    captureImageData(fileImageData, appName: appName, bundleId: bundleId)
+                    return
+                }
+            }
+
+            // 3. Direct image data (screenshots, copy image from browser/chat/design apps).
+            // Ignore pure file-icon TIFFs that accompany icns.
+            let hasImageTypeDeclaration = types.contains(where: { Self.directImageTypes.contains($0) })
+            let isLikelyFileIconOnly = types.contains(Self.icnsType) && !fileURLs.isEmpty
+
+            if !isLikelyFileIconOnly, let imageData = extractImageData() {
+                // Check if this is actually a rich-text copy with an embedded thumbnail vs a real image copy.
+                // Screenshots and "Copy Image" usually have no text, or only a filename / single URL / short alt text.
+                let plainText = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let hasRTF = pasteboard.data(forType: .rtf) != nil
+                let isRichTextArticle = hasRTF && plainText.count > 40
+
+                if !isRichTextArticle {
+                    captureImageData(imageData, appName: appName, bundleId: bundleId)
+                    return
+                }
+            } else if !isLikelyFileIconOnly && hasImageTypeDeclaration && allowRetryForPromisedImage {
+                // Some screenshot tools announce the UTI first and fulfill promised image bytes a moment later.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    self?.processCurrentPasteboard(
+                        expectedChangeCount: expectedChangeCount,
+                        allowRetryForPromisedImage: false
+                    )
+                }
+                return
+            }
+
+            // 4. General non-Finder file URLs
+            if !fileURLs.isEmpty {
+                captureFiles(fileURLs, appName: appName, bundleId: bundleId)
+                return
+            }
+
+            // 5. Text (plain + optional RTF / HTML)
+            if let textString = pasteboard.string(forType: .string), !textString.isEmpty {
+                let trimmed = textString.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                let rtfData = pasteboard.data(forType: .rtf)
+                let htmlData = pasteboard.data(forType: .html)
+                let hash = ContentAnalyzer.sha256Hex("text:\(textString)")
+                let draft = NewClipDraft(
+                    type: .text,
+                    contentHash: hash,
+                    plainText: textString,
+                    rtfData: rtfData,
+                    htmlData: htmlData,
+                    byteSize: textString.utf8.count,
+                    sourceAppName: appName,
+                    sourceBundleId: bundleId
                 )
+                onCapture(draft)
             }
-            return
-        }
-
-        // 4. General non-Finder file URLs
-        if !fileURLs.isEmpty {
-            captureFiles(fileURLs, appName: appName, bundleId: bundleId)
-            return
-        }
-
-        // 5. Text (plain + optional RTF / HTML)
-        if let textString = pasteboard.string(forType: .string), !textString.isEmpty {
-            let trimmed = textString.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            let rtfData = pasteboard.data(forType: .rtf)
-            let htmlData = pasteboard.data(forType: .html)
-            let hash = ContentAnalyzer.sha256Hex("text:\(textString)")
-            let draft = NewClipDraft(
-                type: .text,
-                contentHash: hash,
-                plainText: textString,
-                rtfData: rtfData,
-                htmlData: htmlData,
-                byteSize: textString.utf8.count,
-                sourceAppName: appName,
-                sourceBundleId: bundleId
-            )
-            onCapture(draft)
         }
     }
 
@@ -233,11 +236,11 @@ final class ClipboardMonitor {
     }
 
     private func captureImageData(_ rawImageData: Data, appName: String?, bundleId: String?) {
-        let hash = ContentAnalyzer.sha256Hex(rawImageData)
         let storage = self.blobStorage
         Task { [weak self] in
             let draft: NewClipDraft? = await Task.detached(priority: .userInitiated) {
                 do {
+                    let hash = ContentAnalyzer.sha256Hex(rawImageData)
                     let saved = try storage.saveImage(rawImageData: rawImageData, contentHash: hash)
                     return NewClipDraft(
                         type: .image,
