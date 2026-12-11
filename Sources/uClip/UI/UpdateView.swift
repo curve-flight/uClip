@@ -52,6 +52,8 @@ struct UpdateView: View {
             return "正在下载 \(release.tagName)..."
         case .verifying(let release):
             return "正在校验安装包 \(release.tagName)..."
+        case .installing(let release):
+            return "正在安装 \(release.tagName)..."
         case .downloaded(let release, _, _):
             return "安装包已就绪（\(release.tagName)）"
         case .failed:
@@ -63,7 +65,7 @@ struct UpdateView: View {
 
     private var headerSubtitle: String {
         switch updateService.status {
-        case .available(let release), .downloading(let release, _, _), .verifying(let release), .downloaded(let release, _, _):
+        case .available(let release), .downloading(let release, _, _), .verifying(let release), .installing(let release), .downloaded(let release, _, _):
             let arch = UpdateChecker.currentArchitecture
             return "当前版本 v\(updateService.currentVersion)  →  最新版本 v\(release.version)（\(arch)）"
         default:
@@ -137,6 +139,18 @@ struct UpdateView: View {
                     .font(.system(size: 12.5, weight: .medium))
                 Text(release.dmgAsset?.name ?? "")
                     .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        case .installing(let release):
+            VStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.regular)
+                Text("正在自动替换并重启 uClip \(release.tagName)...")
+                    .font(.system(size: 12.5, weight: .medium))
+                Text("完成后将自动重新打开新版本，无需手动拖拽。")
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -242,7 +256,11 @@ struct UpdateView: View {
                 }
                 .controlSize(.small)
 
-                Button(release.dmgAsset != nil ? "下载安装包 (DMG)" : "前往下载") {
+                Button(
+                    release.dmgAsset != nil
+                        ? (updateService.canInstallInPlace ? "下载并安装更新" : "下载安装包 (DMG)")
+                        : "前往下载"
+                ) {
                     updateService.downloadUpdate(release)
                 }
                 .buttonStyle(.borderedProminent)
@@ -255,12 +273,13 @@ struct UpdateView: View {
                 }
                 .controlSize(.small)
 
-            case .verifying, .checking:
+            case .verifying, .installing, .checking:
                 Spacer()
                 Button("关闭") {
                     onClose()
                 }
                 .controlSize(.small)
+                .disabled(updateService.status != .checking)
 
             case .downloaded(_, let fileURL, _):
                 Button("在访达中显示") {

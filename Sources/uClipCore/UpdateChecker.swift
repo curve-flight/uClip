@@ -249,6 +249,98 @@ public enum UpdateChecker {
         }
     }
 
+    /// Parses the XML plist returned by `hdiutil attach -plist` and returns the mounted volume URL.
+    public static func parseMountPoint(fromHdiutilPlistData data: Data) -> URL? {
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let entities = plist["system-entities"] as? [[String: Any]] else {
+            return nil
+        }
+        for entity in entities {
+            if let mountPoint = entity["mount-point"] as? String, !mountPoint.isEmpty {
+                return URL(fileURLWithPath: mountPoint, isDirectory: true)
+            }
+        }
+        return nil
+    }
+
+    /// Determines whether the currently running bundle can safely be replaced in-place.
+    /// Rejects non-.app executables (e.g. `swift run`), DMG volumes, App Translocation, and non-writable folders.
+    public static func resolveInstallDestination(
+        currentBundleURL: URL,
+        isWritable: (URL) -> Bool = { FileManager.default.isWritableFile(atPath: $0.path) }
+    ) -> URL? {
+        let standardized = currentBundleURL.standardizedFileURL
+        guard standardized.pathExtension.lowercased() == "app" else {
+            return nil
+        }
+        let path = standardized.path
+        if path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/") {
+            return nil
+        }
+        let parentDir = standardized.deletingLastPathComponent()
+        guard isWritable(parentDir) else {
+            return nil
+        }
+        if FileManager.default.fileExists(atPath: path), !isWritable(standardized) {
+            return nil
+        }
+        return standardized
+    }
+
+    /// Escapes an arbitrary file path for safe embedding inside single-quoted POSIX shell strings.
+    public static func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// Builds a self-deleting POSIX shell script that waits for `oldPID` to exit,
+    /// atomically swaps `stagedAppURL` into `targetAppURL` (with rollback on failure),
+    /// removes temporary artifacts, and relaunches the updated app.
+    public static func buildRelaunchInstallScript(
+        oldPID: Int32,
+        stagedAppURL: URL,
+        targetAppURL: URL,
+        cleanupPaths: [URL]
+    ) -> String {
+        let backupPath = targetAppURL.path + ".old-\(oldPID)"
+        let cleanupLines = cleanupPaths.map { "rm -rf \(shellQuote($0.path)) 2>/dev/null || true" }.joined(separator: "\n")
+
+        return """
+        #!/bin/sh
+        set -eu
+        OLD_PID=\(oldPID)
+        STAGED=\(shellQuote(stagedAppURL.path))
+        TARGET=\(shellQuote(targetAppURL.path))
+        BACKUP=\(shellQuote(backupPath))
+
+        i=0
+        while kill -0 "$OLD_PID" 2>/dev/null; do
+            i=$((i + 1))
+            if [ "$i" -ge 150 ]; then
+                break
+            fi
+            sleep 0.1
+        done
+
+        rm -rf "$BACKUP" 2>/dev/null || true
+        if [ -e "$TARGET" ]; then
+            mv "$TARGET" "$BACKUP"
+        fi
+
+        if mv "$STAGED" "$TARGET"; then
+            rm -rf "$BACKUP" 2>/dev/null || true
+        else
+            if [ -e "$BACKUP" ] && [ ! -e "$TARGET" ]; then
+                mv "$BACKUP" "$TARGET" 2>/dev/null || true
+            fi
+            exit 1
+        fi
+
+        \(cleanupLines)
+        /usr/bin/open "$TARGET" >/dev/null 2>&1 || true
+        rm -f "$0" 2>/dev/null || true
+        """
+    }
+
     private static func parseVersion(_ raw: String) -> (numbers: [Int], prerelease: String?) {
         let clean = normalizeVersion(raw)
         let parts = clean.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)

@@ -315,6 +315,70 @@ record(runTest("UpdateChecker semver, GitHub release asset selection, and SHA-25
     try assertEqual(legacySettings.enableGlassEffect, true)
     try assertEqual(legacySettings.autoCheckUpdates, true)
     try assertTrue(legacySettings.skippedUpdateVersion == nil)
+
+    // Verify hdiutil plist mount point parsing
+    let samplePlist = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0">
+    <dict>
+        <key>system-entities</key>
+        <array>
+            <dict>
+                <key>dev-entry</key>
+                <string>/dev/disk4</string>
+            </dict>
+            <dict>
+                <key>dev-entry</key>
+                <string>/dev/disk4s1</string>
+                <key>mount-point</key>
+                <string>/Volumes/uClip 1.0.4</string>
+            </dict>
+        </array>
+    </dict>
+    </plist>
+    """
+    let parsedMount = UpdateChecker.parseMountPoint(fromHdiutilPlistData: Data(samplePlist.utf8))
+    try assertEqual(parsedMount?.path, "/Volumes/uClip 1.0.4")
+
+    // Verify in-place install destination validation
+    let validDest = UpdateChecker.resolveInstallDestination(
+        currentBundleURL: URL(fileURLWithPath: "/Applications/uClip.app"),
+        isWritable: { _ in true }
+    )
+    try assertEqual(validDest?.path, "/Applications/uClip.app")
+    try assertTrue(
+        UpdateChecker.resolveInstallDestination(
+            currentBundleURL: URL(fileURLWithPath: "/Volumes/uClip/uClip.app"),
+            isWritable: { _ in true }
+        ) == nil,
+        "DMG volume app should not be eligible for in-place replacement"
+    )
+    try assertTrue(
+        UpdateChecker.resolveInstallDestination(
+            currentBundleURL: URL(fileURLWithPath: "/private/var/folders/xx/AppTranslocation/abc/d/uClip.app"),
+            isWritable: { _ in true }
+        ) == nil,
+        "Translocated app should not be eligible for in-place replacement"
+    )
+    try assertTrue(
+        UpdateChecker.resolveInstallDestination(
+            currentBundleURL: URL(fileURLWithPath: "/usr/local/bin/uClip"),
+            isWritable: { _ in true }
+        ) == nil,
+        "Non-.app binary should not be eligible for in-place replacement"
+    )
+
+    // Verify relaunch swap script escapes special characters and cleans up
+    let script = UpdateChecker.buildRelaunchInstallScript(
+        oldPID: 4242,
+        stagedAppURL: URL(fileURLWithPath: "/Applications/.uClip-update.app"),
+        targetAppURL: URL(fileURLWithPath: "/Applications/uClip's.app"),
+        cleanupPaths: [URL(fileURLWithPath: "/tmp/uClip-v1.0.4.dmg")]
+    )
+    try assertTrue(script.contains("OLD_PID=4242"))
+    try assertTrue(script.contains("'/Applications/uClip'\\''s.app'"))
+    try assertTrue(script.contains("/usr/bin/open \"$TARGET\""))
 })
 
 print("Done: \(passed) passed, \(failed) failed.")

@@ -10,6 +10,7 @@ enum UpdateStatus: Equatable {
     case available(ReleaseInfo)
     case downloading(ReleaseInfo, writtenBytes: Int64, totalBytes: Int64)
     case verifying(ReleaseInfo)
+    case installing(ReleaseInfo)
     case downloaded(ReleaseInfo, fileURL: URL, sha256Verified: Bool)
     case failed(String)
 }
@@ -38,11 +39,15 @@ final class UpdateService {
 
     var isBusy: Bool {
         switch status {
-        case .checking, .downloading, .verifying:
+        case .checking, .downloading, .verifying, .installing:
             return true
         default:
             return false
         }
+    }
+
+    var canInstallInPlace: Bool {
+        UpdateChecker.resolveInstallDestination(currentBundleURL: Bundle.main.bundleURL) != nil
     }
 
     /// Delays background check after launch so cold-start latency & idle memory stay untouched.
@@ -222,9 +227,9 @@ final class UpdateService {
             }
 
         case .success(let stagedFileURL):
+            var shouldKeepStagedFile = false
             defer {
-                // Clean up staged copy if we didn't successfully move it into ~/Downloads
-                if FileManager.default.fileExists(atPath: stagedFileURL.path) {
+                if !shouldKeepStagedFile && FileManager.default.fileExists(atPath: stagedFileURL.path) {
                     try? FileManager.default.removeItem(at: stagedFileURL)
                 }
             }
@@ -246,6 +251,28 @@ final class UpdateService {
                 }
             }
 
+            // Prefer seamless in-place replacement when running from a writable .app bundle
+            // (avoids browser quarantine re-triggering on every update).
+            if let targetAppURL = UpdateChecker.resolveInstallDestination(currentBundleURL: Bundle.main.bundleURL) {
+                status = .installing(release)
+                let currentPID = ProcessInfo.processInfo.processIdentifier
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        try Self.stageAndLaunchInPlaceInstall(
+                            dmgURL: stagedFileURL,
+                            targetAppURL: targetAppURL,
+                            currentPID: currentPID,
+                            removeDMGAfterInstall: true
+                        )
+                    }.value
+                    shouldKeepStagedFile = true
+                    NSApp.terminate(nil)
+                    return
+                } catch {
+                    // Fall back to saving the verified DMG into ~/Downloads so the user never has to re-download.
+                }
+            }
+
             do {
                 let destURL = try moveIntoDownloads(from: stagedFileURL, fileName: asset.name)
                 status = .downloaded(release, fileURL: destURL, sha256Verified: sha256Verified)
@@ -254,6 +281,125 @@ final class UpdateService {
                 status = .failed("保存安装包失败：\(error.localizedDescription)")
             }
         }
+    }
+
+    /// Mounts the verified DMG, copies uClip.app alongside `targetAppURL`, verifies its signature,
+    /// and spawns a detached swap-and-relaunch script before the caller terminates.
+    private nonisolated static func stageAndLaunchInPlaceInstall(
+        dmgURL: URL,
+        targetAppURL: URL,
+        currentPID: Int32,
+        removeDMGAfterInstall: Bool
+    ) throws {
+        let attachResult = try runProcess(
+            executable: "/usr/bin/hdiutil",
+            arguments: ["attach", dmgURL.path, "-nobrowse", "-readonly", "-noverify", "-plist"]
+        )
+        guard attachResult.status == 0,
+              let mountPoint = UpdateChecker.parseMountPoint(fromHdiutilPlistData: attachResult.stdout) else {
+            throw NSError(
+                domain: "uClip.Update",
+                code: 1001,
+                userInfo: [NSLocalizedDescriptionKey: "无法挂载更新镜像"]
+            )
+        }
+
+        defer {
+            _ = try? runProcess(
+                executable: "/usr/bin/hdiutil",
+                arguments: ["detach", mountPoint.path, "-force"]
+            )
+        }
+
+        let sourceAppURL = mountPoint.appendingPathComponent("uClip.app", isDirectory: true)
+        let executableURL = sourceAppURL.appendingPathComponent("Contents/MacOS/uClip")
+        let infoPlistURL = sourceAppURL.appendingPathComponent("Contents/Info.plist")
+
+        guard FileManager.default.isExecutableFile(atPath: executableURL.path),
+              let plistData = try? Data(contentsOf: infoPlistURL),
+              let info = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
+              (info["CFBundleIdentifier"] as? String) == "com.uclip.app" else {
+            throw NSError(
+                domain: "uClip.Update",
+                code: 1002,
+                userInfo: [NSLocalizedDescriptionKey: "更新镜像中未找到有效的 uClip.app"]
+            )
+        }
+
+        let parentDir = targetAppURL.deletingLastPathComponent()
+        let stagingAppURL = parentDir.appendingPathComponent(".uClip-update-\(UUID().uuidString).app", isDirectory: true)
+        var handoffSucceeded = false
+        defer {
+            if !handoffSucceeded {
+                try? FileManager.default.removeItem(at: stagingAppURL)
+            }
+        }
+
+        let copyResult = try runProcess(
+            executable: "/usr/bin/ditto",
+            arguments: [sourceAppURL.path, stagingAppURL.path]
+        )
+        guard copyResult.status == 0 else {
+            throw NSError(
+                domain: "uClip.Update",
+                code: 1003,
+                userInfo: [NSLocalizedDescriptionKey: "复制新版本文件失败"]
+            )
+        }
+
+        let verifyResult = try runProcess(
+            executable: "/usr/bin/codesign",
+            arguments: ["--verify", "--deep", "--strict", stagingAppURL.path]
+        )
+        guard verifyResult.status == 0 else {
+            throw NSError(
+                domain: "uClip.Update",
+                code: 1004,
+                userInfo: [NSLocalizedDescriptionKey: "新版本签名校验失败"]
+            )
+        }
+
+        let cleanupPaths = removeDMGAfterInstall ? [dmgURL] : []
+        let scriptText = UpdateChecker.buildRelaunchInstallScript(
+            oldPID: currentPID,
+            stagedAppURL: stagingAppURL,
+            targetAppURL: targetAppURL,
+            cleanupPaths: cleanupPaths
+        )
+        let scriptURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("uclip-apply-update-\(UUID().uuidString).sh")
+        try Data(scriptText.utf8).write(to: scriptURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
+
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = [scriptURL.path]
+        helper.standardInput = FileHandle.nullDevice
+        helper.standardOutput = FileHandle.nullDevice
+        helper.standardError = FileHandle.nullDevice
+        try helper.run()
+
+        handoffSucceeded = true
+    }
+
+    private nonisolated static func runProcess(
+        executable: String,
+        arguments: [String]
+    ) throws -> (status: Int32, stdout: Data, stderr: Data) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+
+        try process.run()
+        let stdout = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let stderr = errPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, stdout, stderr)
     }
 
     private func fetchExpectedSHA256(from url: URL) async throws -> String? {

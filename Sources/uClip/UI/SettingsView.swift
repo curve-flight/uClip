@@ -199,6 +199,8 @@ struct SettingsView: View {
             return "正在下载 \(release.tagName)..."
         case .verifying:
             return "正在校验安装包 SHA-256..."
+        case .installing(let release):
+            return "正在安装 \(release.tagName) 并准备重启..."
         case .downloaded(let release, _, _):
             return "\(release.tagName) 安装包已就绪"
         case .failed(let msg):

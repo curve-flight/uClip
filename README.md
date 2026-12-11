@@ -15,6 +15,7 @@
   </p>
 
   <p>
+    <a href="https://uclip.sophonlock.com">官方网站</a> ·
     <a href="#界面预览">界面预览</a> ·
     <a href="#核心特性">核心特性</a> ·
     <a href="#快捷键">快捷键</a> ·
@@ -82,7 +83,17 @@
 
 ## 下载安装
 
-前往 [Releases](https://github.com/curve-flight/uClip/releases/latest) 页面，根据 Mac 芯片架构下载对应版本（要求 **macOS 15.0+**）：
+### 方式一：终端一键安装 / 更新（推荐，免浏览器隔离拦截）
+
+```bash
+curl -fsSL https://uclip.sophonlock.com/install.sh | bash
+```
+
+脚本会自动识别当前 Mac 芯片架构（Apple Silicon / Intel），从 GitHub Releases 下载最新版本并校验 SHA-256，安装到 `/Applications/uClip.app` 后自动启动。安装完成后，后续可通过应用内「检查更新」一键自动替换并重启，无需再次手动拖拽。
+
+### 方式二：手动下载 DMG 安装包
+
+前往 [官方网站](https://uclip.sophonlock.com) 或 [Releases](https://github.com/curve-flight/uClip/releases/latest) 页面，根据 Mac 芯片架构下载对应版本（要求 **macOS 15.0+**）：
 
 | 芯片架构 | 安装包 |
 | :--- | :--- |
