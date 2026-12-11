@@ -30,7 +30,7 @@ struct SettingsView: View {
                 }
         }
         .padding(18)
-        .frame(width: 500, height: 430)
+        .frame(width: 500, height: 500)
         .onAppear {
             launchAtLogin = LaunchAtLoginManager.isEnabled
             appState.refreshAccessibilityStatus()
@@ -89,6 +89,13 @@ struct SettingsView: View {
                     }
                 ))
 
+                Toggle("启用毛玻璃背景特效（关闭后使用纯色背景）", isOn: Binding(
+                    get: { appState.settings.enableGlassEffect },
+                    set: { val in
+                        appState.updateSettings { $0.enableGlassEffect = val }
+                    }
+                ))
+
                 VStack(alignment: .leading, spacing: 3) {
                     Toggle("隐藏顶部菜单栏图标", isOn: Binding(
                         get: { appState.settings.hideMenuBarIcon },
@@ -132,6 +139,41 @@ struct SettingsView: View {
                 }
             }
 
+            Section("软件更新") {
+                Toggle("自动检查更新（每日一次）", isOn: Binding(
+                    get: { appState.settings.autoCheckUpdates },
+                    set: { val in
+                        appState.updateSettings { $0.autoCheckUpdates = val }
+                    }
+                ))
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("当前版本 v\(appState.updateService.currentVersion)")
+                            .font(.system(size: 12.5))
+                            .monospacedDigit()
+                        Text(updateStatusSummary)
+                            .font(.system(size: 11))
+                            .foregroundStyle(appState.updateService.availableRelease != nil ? Color.accentColor : Color.secondary)
+                    }
+                    Spacer()
+                    if appState.updateService.availableRelease != nil {
+                        Button("查看更新") {
+                            appState.onRequestOpenUpdateWindow?()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    } else {
+                        Button(appState.updateService.isBusy ? "检查中..." : "检查更新") {
+                            appState.checkForUpdates(userInitiated: true)
+                            appState.onRequestOpenUpdateWindow?()
+                        }
+                        .disabled(appState.updateService.isBusy)
+                        .controlSize(.small)
+                    }
+                }
+            }
+
             Section {
                 HStack {
                     Spacer()
@@ -143,6 +185,30 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var updateStatusSummary: String {
+        switch appState.updateService.status {
+        case .checking:
+            return "正在检查 GitHub Releases..."
+        case .upToDate:
+            return "已是最新正式版本"
+        case .available(let release):
+            return "发现新版本 \(release.tagName)"
+        case .downloading(let release, _, _):
+            return "正在下载 \(release.tagName)..."
+        case .verifying:
+            return "正在校验安装包 SHA-256..."
+        case .downloaded(let release, _, _):
+            return "\(release.tagName) 安装包已就绪"
+        case .failed(let msg):
+            return msg
+        case .idle:
+            if let release = appState.updateService.availableRelease {
+                return "发现新版本 \(release.tagName)"
+            }
+            return "通过 GitHub Releases 获取安全校验更新包"
+        }
     }
 
     // MARK: - Storage Tab

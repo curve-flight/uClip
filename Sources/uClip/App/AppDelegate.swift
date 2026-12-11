@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var floatingPanel: FloatingPanel?
     private var statusBar: StatusBarController!
     private var settingsWindow: NSWindow?
+    private var updateWindow: NSWindow?
     private var keyMonitor: Any?
     private var idleReclaimWorkItem: DispatchWorkItem?
 
@@ -52,6 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appState.onRequestOpenSettings = { [weak self] in
             self?.openSettingsWindow()
         }
+        appState.onRequestOpenUpdateWindow = { [weak self] in
+            self?.openUpdateWindow(checkNow: false)
+        }
         appState.onPreviewPaneToggled = { [weak self] showPreview in
             self?.adjustPanelWidthForPreviewToggle(showPreview: showPreview)
         }
@@ -59,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.statusBar.setVisible(visible)
         }
         statusBar.setVisible(!appState.settings.hideMenuBarIcon)
+        appState.scheduleAutomaticUpdateCheck()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -135,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             floatingPanel = nil
         }
 
-        if settingsWindow?.isVisible != true {
+        if settingsWindow?.isVisible != true && updateWindow?.isVisible != true {
             appState.releaseIdleMemory()
         }
 
@@ -156,7 +161,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.delegate = nil
             window.contentView = nil
             settingsWindow = nil
-            if !appState.isPanelVisible && floatingPanel == nil {
+            if !appState.isPanelVisible && floatingPanel == nil && updateWindow == nil {
+                appState.releaseIdleMemory()
+            }
+            DispatchQueue.main.async {
+                malloc_zone_pressure_relief(nil, 0)
+            }
+        } else if window === updateWindow {
+            appState.updateService.cancelDownload(resetStatus: false)
+            window.delegate = nil
+            window.contentView = nil
+            updateWindow = nil
+            if !appState.isPanelVisible && floatingPanel == nil && settingsWindow == nil {
                 appState.releaseIdleMemory()
             }
             DispatchQueue.main.async {
@@ -187,6 +203,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.statusBar = StatusBarController(
             onTogglePanel: { [weak self] in self?.togglePanel() },
             onOpenSettings: { [weak self] in self?.openSettingsWindow() },
+            onCheckUpdates: { [weak self] in
+                guard let self else { return }
+                let hasKnown = self.appState.updateService.availableRelease != nil
+                self.openUpdateWindow(checkNow: !hasKnown)
+            },
             onTogglePause: { [weak self] in
                 guard let self else { return }
                 self.appState.togglePauseMonitoring()
@@ -204,6 +225,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             hotKeyLabelProvider: { [weak self] in
                 guard let s = self?.appState.settings else { return "⌥ V" }
                 return HotKeyManager.displayString(keyCode: s.hotKeyCode, modifiers: s.hotKeyModifiers)
+            },
+            availableUpdateVersionProvider: { [weak self] in
+                self?.appState.availableBannerRelease?.tagName
             }
         )
     }
@@ -256,7 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.registerGlobalHotKey()
         }
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 500, height: 430),
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 500),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -270,6 +294,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func openUpdateWindow(checkNow: Bool) {
+        if !appState.isPinnedWindow {
+            floatingPanel?.hidePanel()
+        }
+
+        if let updateWindow {
+            updateWindow.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            if checkNow {
+                appState.checkForUpdates(userInitiated: true)
+            }
+            return
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 340),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "uClip 软件更新"
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+        let view = UpdateView(appState: appState) { [weak window] in
+            window?.close()
+        }
+        window.contentView = NSHostingView(rootView: view)
+        window.center()
+        self.updateWindow = window
+
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        if checkNow {
+            appState.checkForUpdates(userInitiated: true)
+        }
     }
 
     // MARK: - Keyboard-First Navigation Monitor

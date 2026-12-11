@@ -240,6 +240,83 @@ record(runTest("Lazy rich-text payload loading and SQLite memory release") {
     store.releaseMemory()
 })
 
+record(runTest("UpdateChecker semver, GitHub release asset selection, and SHA-256 verification") {
+    try assertTrue(UpdateChecker.isVersion("v1.0.1", newerThan: "1.0.0"))
+    try assertTrue(UpdateChecker.isVersion("1.10.0", newerThan: "1.2.0"))
+    try assertTrue(UpdateChecker.isVersion("1.1.0", newerThan: "1.1.0-beta.1"))
+    try assertTrue(!UpdateChecker.isVersion("1.0.0", newerThan: "1.0"))
+    try assertTrue(!UpdateChecker.isVersion("1.0.0-rc.1", newerThan: "1.0.0"))
+
+    let releaseJSON = """
+    {
+      "tag_name": "v1.2.0",
+      "name": "uClip v1.2.0",
+      "body": "- Ultra-thin scrollbar\\n- Glass effect toggle",
+      "html_url": "https://github.com/curve-flight/uClip/releases/tag/v1.2.0",
+      "published_at": "2026-12-11T02:00:00Z",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "uClip-v1.2.0-macos-arm64.dmg",
+          "browser_download_url": "https://example.com/uClip-v1.2.0-macos-arm64.dmg",
+          "size": 3145728
+        },
+        {
+          "name": "uClip-v1.2.0-macos-arm64.dmg.sha256",
+          "browser_download_url": "https://example.com/uClip-v1.2.0-macos-arm64.dmg.sha256",
+          "size": 96
+        },
+        {
+          "name": "uClip-v1.2.0-macos-x86_64.dmg",
+          "browser_download_url": "https://example.com/uClip-v1.2.0-macos-x86_64.dmg",
+          "size": 3245728
+        },
+        {
+          "name": "uClip-v1.2.0-macos-x86_64.dmg.sha256",
+          "browser_download_url": "https://example.com/uClip-v1.2.0-macos-x86_64.dmg.sha256",
+          "size": 97
+        }
+      ]
+    }
+    """
+
+    let armRelease = try UpdateChecker.parseGitHubRelease(data: Data(releaseJSON.utf8), arch: "arm64")
+    try assertEqual(armRelease.version, "1.2.0")
+    try assertEqual(armRelease.dmgAsset?.name, "uClip-v1.2.0-macos-arm64.dmg")
+    try assertEqual(armRelease.sha256Asset?.name, "uClip-v1.2.0-macos-arm64.dmg.sha256")
+
+    let x86Release = try UpdateChecker.parseGitHubRelease(data: Data(releaseJSON.utf8), arch: "x86_64")
+    try assertEqual(x86Release.dmgAsset?.name, "uClip-v1.2.0-macos-x86_64.dmg")
+    try assertEqual(x86Release.sha256Asset?.name, "uClip-v1.2.0-macos-x86_64.dmg.sha256")
+
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let sampleFile = dir.appendingPathComponent("sample.dmg")
+    try Data("uClip release binary payload".utf8).write(to: sampleFile)
+
+    let digest = try UpdateChecker.computeFileSHA256(at: sampleFile)
+    let shasumText = "\(digest)  uClip-v1.2.0-macos-arm64.dmg\n"
+    let parsedHex = UpdateChecker.parseExpectedSHA256(from: shasumText)
+    try assertEqual(parsedHex, digest)
+    try UpdateChecker.verifyFileSHA256(at: sampleFile, expectedHex: digest)
+
+    var mismatchCaught = false
+    do {
+        try UpdateChecker.verifyFileSHA256(at: sampleFile, expectedHex: String(repeating: "0", count: 64))
+    } catch {
+        mismatchCaught = true
+    }
+    try assertTrue(mismatchCaught, "Expected checksum mismatch error")
+
+    // Verify legacy settings JSON still decodes with new defaults intact
+    let legacySettings = try JSONDecoder().decode(AppSettings.self, from: Data("{\"maxHistoryCount\": 500}".utf8))
+    try assertEqual(legacySettings.maxHistoryCount, 500)
+    try assertEqual(legacySettings.enableGlassEffect, true)
+    try assertEqual(legacySettings.autoCheckUpdates, true)
+    try assertTrue(legacySettings.skippedUpdateVersion == nil)
+})
+
 print("Done: \(passed) passed, \(failed) failed.")
 if failed > 0 {
     exit(1)

@@ -197,6 +197,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var showPreviewPane: Bool
     public var ocrPaneHeight: Double
     public var hideMenuBarIcon: Bool
+    public var enableGlassEffect: Bool
+    public var autoCheckUpdates: Bool
+    public var skippedUpdateVersion: String?
 
     public static let defaultIgnoredBundleIds: [String] = [
         "com.1password.1password",
@@ -220,7 +223,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         leftPaneRatio: 0.43,
         showPreviewPane: true,
         ocrPaneHeight: 110,
-        hideMenuBarIcon: false
+        hideMenuBarIcon: false,
+        enableGlassEffect: true,
+        autoCheckUpdates: true,
+        skippedUpdateVersion: nil
     )
 
     public init(
@@ -236,7 +242,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         leftPaneRatio: Double = 0.43,
         showPreviewPane: Bool = true,
         ocrPaneHeight: Double = 110,
-        hideMenuBarIcon: Bool = false
+        hideMenuBarIcon: Bool = false,
+        enableGlassEffect: Bool = true,
+        autoCheckUpdates: Bool = true,
+        skippedUpdateVersion: String? = nil
     ) {
         self.hotKeyCode = hotKeyCode
         self.hotKeyModifiers = hotKeyModifiers
@@ -251,6 +260,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.showPreviewPane = showPreviewPane
         self.ocrPaneHeight = ocrPaneHeight
         self.hideMenuBarIcon = hideMenuBarIcon
+        self.enableGlassEffect = enableGlassEffect
+        self.autoCheckUpdates = autoCheckUpdates
+        self.skippedUpdateVersion = skippedUpdateVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -269,6 +281,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.showPreviewPane = try c.decodeIfPresent(Bool.self, forKey: .showPreviewPane) ?? d.showPreviewPane
         self.ocrPaneHeight = try c.decodeIfPresent(Double.self, forKey: .ocrPaneHeight) ?? d.ocrPaneHeight
         self.hideMenuBarIcon = try c.decodeIfPresent(Bool.self, forKey: .hideMenuBarIcon) ?? d.hideMenuBarIcon
+        self.enableGlassEffect = try c.decodeIfPresent(Bool.self, forKey: .enableGlassEffect) ?? d.enableGlassEffect
+        self.autoCheckUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? d.autoCheckUpdates
+        self.skippedUpdateVersion = try c.decodeIfPresent(String.self, forKey: .skippedUpdateVersion) ?? d.skippedUpdateVersion
     }
 }
 

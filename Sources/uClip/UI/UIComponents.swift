@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 enum SplitAxis {
@@ -218,6 +219,305 @@ struct FooterHint: View {
             Text(text)
                 .font(.system(size: 10.5))
                 .foregroundStyle(.tertiary)
+        }
+    }
+}
+
+// MARK: - Ultra-Thin Overlay ScrollView (macOS 15+)
+
+private struct ThinScrollGeometry: Equatable, Sendable {
+    let offsetY: CGFloat
+    let contentHeight: CGFloat
+    let viewportHeight: CGFloat
+}
+
+@MainActor
+@Observable
+private final class ThinScrollMetrics {
+    var offsetY: CGFloat = 0
+    var contentHeight: CGFloat = 0
+    var viewportHeight: CGFloat = 0
+    var isScrollingVisible: Bool = false
+
+    @ObservationIgnored private var hasInitialized = false
+    @ObservationIgnored private var hideTask: Task<Void, Never>?
+
+    var isScrollable: Bool {
+        contentHeight > viewportHeight + 1.5 && viewportHeight > 1
+    }
+
+    var maxOffset: CGFloat {
+        max(0, contentHeight - viewportHeight)
+    }
+
+    func update(_ geo: ThinScrollGeometry) {
+        let offsetChanged = abs(geo.offsetY - offsetY) > 0.5
+        offsetY = geo.offsetY
+        contentHeight = geo.contentHeight
+        viewportHeight = geo.viewportHeight
+
+        guard hasInitialized else {
+            hasInitialized = true
+            return
+        }
+
+        if offsetChanged && isScrollable {
+            revealTemporarily()
+        } else if !isScrollable {
+            hideTask?.cancel()
+            hideTask = nil
+            isScrollingVisible = false
+        }
+    }
+
+    func revealTemporarily() {
+        hideTask?.cancel()
+        if !isScrollingVisible {
+            isScrollingVisible = true
+        }
+        hideTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(850))
+            guard let self, !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                self.isScrollingVisible = false
+            }
+        }
+    }
+
+    func cancelTimer() {
+        hideTask?.cancel()
+        hideTask = nil
+    }
+}
+
+/// Drop-in replacement for SwiftUI `ScrollView` with a sleek 3.5pt overlay scrollbar.
+/// Keeps scroll metrics isolated in an observable overlay so scrolling never re-evaluates list rows.
+struct ThinScrollView<Content: View>: View {
+    private let content: Content
+    @State private var metrics = ThinScrollMetrics()
+    @State private var scrollPosition = ScrollPosition(edge: .top)
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            content
+                .background(NativeScrollerHider())
+        }
+        .scrollIndicators(.hidden)
+        .scrollPosition($scrollPosition)
+        .onScrollGeometryChange(for: ThinScrollGeometry.self) { geo in
+            ThinScrollGeometry(
+                offsetY: geo.contentOffset.y + geo.contentInsets.top,
+                contentHeight: geo.contentSize.height,
+                viewportHeight: geo.containerSize.height
+            )
+        } action: { _, newValue in
+            metrics.update(newValue)
+        }
+        .overlay(alignment: .trailing) {
+            ThinScrollBarOverlay(metrics: metrics) { targetY in
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    scrollPosition.scrollTo(y: targetY)
+                }
+            }
+        }
+        .onDisappear {
+            metrics.cancelTimer()
+        }
+    }
+}
+
+/// Ensures AppKit's underlying `NSScrollView` never displays macOS's thick `.legacy` scrollbar
+/// gutter even when System Settings → Appearance → "Show scroll bars" is set to "Always" or a mouse is attached.
+private struct NativeScrollerHider: NSViewRepresentable {
+    func makeNSView(context: Context) -> HiderNSView {
+        HiderNSView()
+    }
+
+    func updateNSView(_ nsView: HiderNSView, context: Context) {
+        nsView.hideEnclosingScrollers()
+    }
+
+    final class HiderNSView: NSView {
+        private weak var observedScrollView: NSScrollView?
+        private var verticalObserver: NSKeyValueObservation?
+        private var styleKVO: NSKeyValueObservation?
+        nonisolated(unsafe) private var styleObserver: NSObjectProtocol?
+
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            hideEnclosingScrollers()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            hideEnclosingScrollers()
+            DispatchQueue.main.async { [weak self] in
+                self?.hideEnclosingScrollers()
+            }
+        }
+
+        func hideEnclosingScrollers() {
+            guard let scrollView = findEnclosingScrollView() else { return }
+            applyHidden(to: scrollView)
+
+            if observedScrollView !== scrollView {
+                observedScrollView = scrollView
+                verticalObserver = scrollView.observe(\.hasVerticalScroller, options: [.new]) { [weak self] sv, _ in
+                    MainActor.assumeIsolated {
+                        self?.applyHidden(to: sv)
+                    }
+                }
+                styleKVO = scrollView.observe(\.scrollerStyle, options: [.new]) { [weak self] sv, _ in
+                    MainActor.assumeIsolated {
+                        self?.applyHidden(to: sv)
+                    }
+                }
+                if styleObserver == nil {
+                    styleObserver = NotificationCenter.default.addObserver(
+                        forName: NSScroller.preferredScrollerStyleDidChangeNotification,
+                        object: nil,
+                        queue: .main
+                    ) { [weak self] _ in
+                        MainActor.assumeIsolated {
+                            if let sv = self?.observedScrollView {
+                                self?.applyHidden(to: sv)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private func findEnclosingScrollView() -> NSScrollView? {
+            if let direct = enclosingScrollView {
+                return direct
+            }
+            var node: NSView? = superview
+            while let current = node {
+                if let sv = current as? NSScrollView {
+                    return sv
+                }
+                node = current.superview
+            }
+            return nil
+        }
+
+        private func applyHidden(to scrollView: NSScrollView) {
+            if scrollView.scrollerStyle != .overlay {
+                scrollView.scrollerStyle = .overlay
+            }
+            if scrollView.hasVerticalScroller {
+                scrollView.hasVerticalScroller = false
+            }
+            if scrollView.hasHorizontalScroller {
+                scrollView.hasHorizontalScroller = false
+            }
+            scrollView.autohidesScrollers = true
+            scrollView.verticalScroller?.isHidden = true
+            scrollView.verticalScroller?.alphaValue = 0
+            scrollView.horizontalScroller?.isHidden = true
+            scrollView.horizontalScroller?.alphaValue = 0
+        }
+
+        deinit {
+            verticalObserver?.invalidate()
+            styleKVO?.invalidate()
+            if let styleObserver {
+                NotificationCenter.default.removeObserver(styleObserver)
+            }
+        }
+    }
+}
+
+private struct ThinScrollBarOverlay: View {
+    let metrics: ThinScrollMetrics
+    let onScrollToY: (CGFloat) -> Void
+
+    @State private var isHovered = false
+    @State private var isDragging = false
+    @State private var dragStartThumbY: CGFloat?
+
+    private let verticalInset: CGFloat = 4
+    private let rightInset: CGFloat = 2.5
+    private let hitStripWidth: CGFloat = 12
+    private let minThumbHeight: CGFloat = 28
+
+    var body: some View {
+        if metrics.isScrollable {
+            let viewport = metrics.viewportHeight
+            let trackHeight = max(1, viewport - verticalInset * 2)
+            let rawThumb = trackHeight * (viewport / max(1, metrics.contentHeight))
+            let thumbHeight = max(minThumbHeight, min(trackHeight, rawThumb))
+            let travel = max(1, trackHeight - thumbHeight)
+            let maxOffset = max(1, metrics.maxOffset)
+            let progress = max(0, min(1, metrics.offsetY / maxOffset))
+            let thumbY = verticalInset + progress * travel
+
+            let expanded = isHovered || isDragging
+            let thumbWidth: CGFloat = expanded ? 5.0 : 3.5
+            let visible = metrics.isScrollingVisible || isHovered || isDragging
+            let thumbOpacity: Double = isDragging ? 0.56 : (isHovered ? 0.42 : 0.26)
+
+            ZStack(alignment: .topTrailing) {
+                Color.clear
+                    .frame(width: hitStripWidth, height: viewport)
+                    .contentShape(Rectangle())
+
+                Capsule(style: .continuous)
+                    .fill(Color.primary.opacity(thumbOpacity))
+                    .frame(width: thumbWidth, height: thumbHeight)
+                    .padding(.trailing, rightInset)
+                    .offset(y: thumbY)
+                    .opacity(visible ? 1 : 0)
+                    .animation(.easeOut(duration: 0.14), value: expanded)
+                    .animation(.easeOut(duration: 0.18), value: visible)
+            }
+            .frame(width: hitStripWidth, height: viewport, alignment: .topTrailing)
+            .onHover { hovering in
+                isHovered = hovering
+                if !hovering && !isDragging {
+                    metrics.revealTemporarily()
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        isDragging = true
+                        let targetThumbY: CGFloat
+                        if let startThumbY = dragStartThumbY {
+                            targetThumbY = startThumbY + (value.location.y - value.startLocation.y)
+                        } else {
+                            let hitThumb = value.startLocation.y >= (thumbY - 6)
+                                && value.startLocation.y <= (thumbY + thumbHeight + 6)
+                            if hitThumb {
+                                dragStartThumbY = thumbY
+                                targetThumbY = thumbY + (value.location.y - value.startLocation.y)
+                            } else {
+                                let jumped = max(
+                                    verticalInset,
+                                    min(verticalInset + travel, value.location.y - thumbHeight * 0.5)
+                                )
+                                dragStartThumbY = jumped
+                                targetThumbY = jumped
+                            }
+                        }
+
+                        let clampedY = max(verticalInset, min(verticalInset + travel, targetThumbY))
+                        let ratio = (clampedY - verticalInset) / travel
+                        onScrollToY(ratio * maxOffset)
+                    }
+                    .onEnded { _ in
+                        isDragging = false
+                        dragStartThumbY = nil
+                        metrics.revealTemporarily()
+                    }
+            )
         }
     }
 }

@@ -102,7 +102,7 @@ struct DetailPreviewPane: View {
             }
 
             if allFiles {
-                ScrollView {
+                ThinScrollView {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(selected.enumerated()), id: \.element.id) { idx, item in
                             ForEach(item.filePaths, id: \.self) { path in
@@ -135,7 +135,7 @@ struct DetailPreviewPane: View {
                     .padding(14)
                 }
             } else {
-                ScrollView {
+                ThinScrollView {
                     if mergedText.isEmpty {
                         Text("所选图片暂无可合并的 OCR 文字")
                             .font(.system(size: 12.5))
@@ -246,7 +246,7 @@ struct DetailPreviewPane: View {
                     Divider().opacity(0.25)
                 }
 
-                ScrollView {
+                ThinScrollView {
                     Text(item.plainText)
                         .font(.system(size: 13))
                         .lineSpacing(3.5)
@@ -398,7 +398,7 @@ struct DetailPreviewPane: View {
                                 .foregroundStyle(Color.accentColor)
                                 .contentShape(Rectangle())
                         }
-                        ScrollView {
+                        ThinScrollView {
                             Text(item.ocrText)
                                 .font(.system(size: 12))
                                 .lineSpacing(2.5)
@@ -457,7 +457,7 @@ struct DetailPreviewPane: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(16)
             } else {
-                ScrollView {
+                ThinScrollView {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("共 \(item.filePaths.count) 个文件")

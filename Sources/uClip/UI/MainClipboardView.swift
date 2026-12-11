@@ -11,7 +11,11 @@ struct MainClipboardView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            VisualEffectBackground(material: .popover, blendingMode: .behindWindow)
+            if appState.settings.enableGlassEffect {
+                VisualEffectBackground(material: .popover, blendingMode: .behindWindow)
+            } else {
+                Color(nsColor: .windowBackgroundColor)
+            }
 
             VStack(spacing: 0) {
                 WindowDragHandle()
@@ -22,6 +26,11 @@ struct MainClipboardView: View {
 
                 if !appState.accessibilityTrusted && !appState.hideAccessibilityBanner {
                     accessibilityBanner
+                    Divider().opacity(0.28)
+                }
+
+                if let release = appState.availableBannerRelease {
+                    updateAvailableBanner(release)
                     Divider().opacity(0.28)
                 }
 
@@ -51,7 +60,9 @@ struct MainClipboardView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(
                     LinearGradient(
-                        colors: [Color.white.opacity(0.34), Color.primary.opacity(0.10)],
+                        colors: appState.settings.enableGlassEffect
+                            ? [Color.white.opacity(0.34), Color.primary.opacity(0.10)]
+                            : [Color.primary.opacity(0.16), Color.primary.opacity(0.12)],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
@@ -166,6 +177,39 @@ struct MainClipboardView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .background(Color.orange.opacity(0.07))
+    }
+
+    private func updateAvailableBanner(_ release: ReleaseInfo) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(Color.accentColor)
+            Text("发现新版本 \(release.tagName) 可供下载")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer()
+            Button("查看更新") {
+                appState.onRequestOpenUpdateWindow?()
+            }
+            .font(.system(size: 11, weight: .medium))
+            .buttonStyle(.borderedProminent)
+            .controlSize(.mini)
+
+            Button {
+                appState.updateService.isBannerDismissed = true
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(Color.accentColor.opacity(0.07))
     }
 
     // MARK: - Full-Width Segmented Filter Bar
@@ -375,7 +419,7 @@ private struct ClipListPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollViewReader { proxy in
-                ScrollView {
+                ThinScrollView {
                     LazyVStack(spacing: 0) {
                         let multiMode = appState.isMultiSelectMode || !appState.multiSelectedIds.isEmpty
                         let showSummary = appState.isShowingMultiSelectSummary

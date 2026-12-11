@@ -6,29 +6,35 @@ final class StatusBarController: NSObject {
     private let statusItem: NSStatusItem
     private let onTogglePanel: () -> Void
     private let onOpenSettings: () -> Void
+    private let onCheckUpdates: () -> Void
     private let onTogglePause: () -> Void
     private let onClearUnfavorited: () -> Void
     private let onQuit: () -> Void
     private let isPausedProvider: () -> Bool
     private let hotKeyLabelProvider: () -> String
+    private let availableUpdateVersionProvider: () -> String?
 
     init(
         onTogglePanel: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void,
+        onCheckUpdates: @escaping () -> Void,
         onTogglePause: @escaping () -> Void,
         onClearUnfavorited: @escaping () -> Void,
         onQuit: @escaping () -> Void,
         isPausedProvider: @escaping () -> Bool,
-        hotKeyLabelProvider: @escaping () -> String
+        hotKeyLabelProvider: @escaping () -> String,
+        availableUpdateVersionProvider: @escaping () -> String?
     ) {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.onTogglePanel = onTogglePanel
         self.onOpenSettings = onOpenSettings
+        self.onCheckUpdates = onCheckUpdates
         self.onTogglePause = onTogglePause
         self.onClearUnfavorited = onClearUnfavorited
         self.onQuit = onQuit
         self.isPausedProvider = isPausedProvider
         self.hotKeyLabelProvider = hotKeyLabelProvider
+        self.availableUpdateVersionProvider = availableUpdateVersionProvider
         super.init()
 
         if let button = statusItem.button {
@@ -82,6 +88,16 @@ final class StatusBarController: NSObject {
 
         menu.addItem(.separator())
 
+        let updateTitle: String
+        if let newTag = availableUpdateVersionProvider() {
+            updateTitle = "发现新版本 \(newTag)..."
+        } else {
+            updateTitle = "检查更新..."
+        }
+        let updateItem = NSMenuItem(title: updateTitle, action: #selector(menuCheckUpdates), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
+
         let settingsItem = NSMenuItem(title: "偏好设置...", action: #selector(menuOpenSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -103,6 +119,7 @@ final class StatusBarController: NSObject {
 
     @objc private func menuTogglePanel() { onTogglePanel() }
     @objc private func menuTogglePause() { onTogglePause() }
+    @objc private func menuCheckUpdates() { onCheckUpdates() }
     @objc private func menuOpenSettings() { onOpenSettings() }
     @objc private func menuClearUnfavorited() { onClearUnfavorited() }
     @objc private func menuQuit() { onQuit() }

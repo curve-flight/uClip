@@ -42,12 +42,14 @@ final class AppState {
     let pasteService: PasteService
     let ocrService: OCRService
     let hotKeyManager: HotKeyManager
+    let updateService: UpdateService
     private(set) var monitor: ClipboardMonitor!
 
     // Panel coordination callbacks
     var onRequestHidePanel: (() -> Void)?
     var onRequestResignKey: (() -> Void)?
     var onRequestOpenSettings: (() -> Void)?
+    var onRequestOpenUpdateWindow: (() -> Void)?
     var onPreviewPaneToggled: ((Bool) -> Void)?
     var onMenuBarVisibilityChanged: ((Bool) -> Void)?
     var previousFrontmostApp: NSRunningApplication?
@@ -72,6 +74,7 @@ final class AppState {
         self.pasteService = PasteService(blobStorage: blobStorage, store: store)
         self.ocrService = OCRService()
         self.hotKeyManager = HotKeyManager()
+        self.updateService = UpdateService()
         self.accessibilityTrusted = PasteService.isAccessibilityTrusted(prompt: false)
 
         thumbCache.countLimit = 80
@@ -673,6 +676,40 @@ final class AppState {
     func totalDiskUsageFormatted() -> String {
         let total = store.databaseFileSizeBytes() + blobStorage.totalDiskUsageBytes()
         return ContentAnalyzer.formatByteSize(total)
+    }
+
+    // MARK: - Online Updates
+
+    var availableBannerRelease: ReleaseInfo? {
+        guard !updateService.isBannerDismissed,
+              let release = updateService.availableRelease else {
+            return nil
+        }
+        if let skipped = settings.skippedUpdateVersion,
+           UpdateChecker.normalizeVersion(skipped) == release.version {
+            return nil
+        }
+        return release
+    }
+
+    func scheduleAutomaticUpdateCheck() {
+        updateService.scheduleAutomaticCheckIfNeeded(
+            autoCheckEnabled: settings.autoCheckUpdates,
+            skippedVersion: settings.skippedUpdateVersion
+        )
+    }
+
+    func checkForUpdates(userInitiated: Bool) {
+        let skipped = settings.skippedUpdateVersion
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.updateService.checkForUpdates(userInitiated: userInitiated, skippedVersion: skipped)
+        }
+    }
+
+    func skipUpdateVersion(_ version: String) {
+        updateSettings { $0.skippedUpdateVersion = UpdateChecker.normalizeVersion(version) }
+        updateService.isBannerDismissed = true
     }
 
     // MARK: - Image & Icon Helpers
